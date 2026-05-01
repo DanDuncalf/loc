@@ -1,0 +1,16 @@
+# Build artifacts
+*.exe
+*.obj
+*.pdb
+*.ilk
+
+# LOC index directories
+.LOC/
+
+# Debug/temp files
+debug_*
+test_temp*
+
+# IDE
+.vs/
+*.vcxproj*

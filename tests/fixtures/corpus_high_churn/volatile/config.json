@@ -1,0 +1,16 @@
+{
+    "server": {
+        "host": "0.0.0.0",
+        "port": 8080,
+        "threads": 4
+    },
+    "cache": {
+        "ttl_seconds": 300,
+        "max_entries": 10000,
+        "eviction": "lru"
+    },
+    "features": {
+        "dark_mode": true,
+        "beta_flags": ["flag_a", "flag_b"]
+    }
+}

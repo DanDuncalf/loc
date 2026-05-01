@@ -1,0 +1,38 @@
+{
+  "corpus_id": "long_line",
+  "purpose": "Stress-test scanner buffer edges, line-index storage, and per-line bounds (kMaxIndexedLineBytes). Files are deliberately pathological-but-bounded so they can be committed safely.",
+  "phase": 0,
+  "files": [
+    {
+      "path": "oneline.cpp",
+      "language": "cpp",
+      "shape": "single line of approximately 16 KB embedding 800 PatholSymbol_NNNN() references",
+      "expected_extraction": "heuristic",
+      "expected_line_count": 2,
+      "expected_unique_symbol_count_minimum": 800,
+      "guard_targets": ["scanner buffer edge handling", "line-index size with 1-2 line file"]
+    },
+    {
+      "path": "manylines.cpp",
+      "language": "cpp",
+      "shape": "2000 short lines, each defining inline int Many_NNNN()",
+      "expected_extraction": "heuristic",
+      "expected_line_count": 2005,
+      "expected_unique_symbol_count_minimum": 2000,
+      "guard_targets": ["line-index storage growth", "per-line scan throughput"]
+    },
+    {
+      "path": "mixed.cpp",
+      "language": "cpp",
+      "shape": "Mostly normal C++ surrounding one ~32 KB line that contains 1600 MixedLong_NNNN() references",
+      "expected_extraction": "heuristic",
+      "expected_unique_symbol_count_minimum": 1602,
+      "guard_targets": ["mixed normal+pathological stream", "scope detection past long line"]
+    }
+  ],
+  "policy_expectations": {
+    "max_indexed_line_bytes_constant": 1048576,
+    "all_lines_below_cap": true,
+    "extraction_must_not_truncate_symbols": true
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://loc.dev/schemas/ipc_response.schema.json",
+  "title": "LOC IPC response stream (v1)",
+  "description": "Streamed NDJSON response from the LOC service. The framing is line-delimited JSON; each line validates against the agent envelope schema. The full stream begins with a `begin`, contains zero or more `warning`/`result` messages, and terminates with exactly one `end` (success) or `error` (failure) message. Contract source: LOC_SPEC.md sections 9.2, 11. The 16 MiB chunk cap (loc::kIpcMaxResponseBytes) applies to each NDJSON line; service writers MUST chunk large content payloads across multiple result messages with continuation cursors.",
+  "type": "object",
+  "required": ["framing", "message_schema", "termination", "error_codes", "warning_codes"],
+  "additionalProperties": false,
+  "properties": {
+    "framing": {
+      "type": "string",
+      "const": "ndjson",
+      "description": "One JSON object per line, terminated by '\\n' (LF). Object lines MUST NOT contain unescaped newlines."
+    },
+    "message_schema": {
+      "type": "string",
+      "const": "https://loc.dev/schemas/agent_envelope.schema.json"
+    },
+    "termination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["success", "failure"],
+      "properties": {
+        "success": { "type": "string", "const": "end" },
+        "failure": { "type": "string", "const": "error" }
+      }
+    },
+    "error_codes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true,
+      "minItems": 9,
+      "examples": [[
+        "index_missing",
+        "index_not_ready",
+        "index_corrupt",
+        "repair_required",
+        "repair_timeout",
+        "protocol_version_mismatch",
+        "verification_failed_hard",
+        "invalid_symbol_request",
+        "invalid_read_request"
+      ]]
+    },
+    "warning_codes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true,
+      "minItems": 5,
+      "examples": [[
+        "index_partial",
+        "index_degraded",
+        "index_repairing",
+        "results_truncated",
+        "verification_failed"
+      ]]
+    },
+    "transport_constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_request_bytes":  { "type": "integer", "const": 1048576 },
+        "max_chunk_bytes":    { "type": "integer", "const": 16777216 },
+        "transports": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["unix-domain-socket", "named-pipe"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://loc.dev/schemas/ipc_request.schema.json",
+  "title": "LOC IPC request envelope (v1)",
+  "description": "Single JSON object delivered over the LOC service IPC transport (Unix domain socket on Linux, named pipe on Windows). One request per connection in v1. Contract source: LOC_SPEC.md sections 9.1, 11. Maximum encoded size: 1 MiB (loc::kIpcMaxRequestBytes).",
+  "type": "object",
+  "required": ["version", "request_id", "command", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Caller-chosen idempotency token. Echoed in every response message."
+    },
+    "command": {
+      "type": "string",
+      "enum": [
+        "query",
+        "read",
+        "outline",
+        "list_files",
+        "find_text",
+        "scope",
+        "index",
+        "check",
+        "complete",
+        "quit"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "description": "Per-command payload. The validator below switches on `command`."
+    }
+  },
+  "allOf": [
+    { "$ref": "#/$defs/payloadDispatch" }
+  ],
+  "$defs": {
+    "payloadDispatch": {
+      "oneOf": [
+        {
+          "properties": {
+            "command": { "const": "query" },
+            "payload": { "$ref": "#/$defs/queryPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "read" },
+            "payload": { "$ref": "#/$defs/readPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "outline" },
+            "payload": { "$ref": "#/$defs/outlinePayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "list_files" },
+            "payload": { "$ref": "#/$defs/listFilesPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "find_text" },
+            "payload": { "$ref": "#/$defs/findTextPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "scope" },
+            "payload": { "$ref": "#/$defs/scopePayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "index" },
+            "payload": { "$ref": "#/$defs/indexPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "check" },
+            "payload": { "$ref": "#/$defs/checkPayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "complete" },
+            "payload": { "$ref": "#/$defs/completePayload" }
+          }
+        },
+        {
+          "properties": {
+            "command": { "const": "quit" },
+            "payload": { "$ref": "#/$defs/quitPayload" }
+          }
+        }
+      ]
+    },
+    "rootField": {
+      "type": "string",
+      "format": "uri",
+      "description": "file:// URI of the project root."
+    },
+    "readinessPolicy": {
+      "type": "string",
+      "enum": ["build_if_missing", "wait_for_ready", "repair_if_needed", "require_ready"]
+    },
+    "verifyPolicy": {
+      "type": "string",
+      "enum": ["none", "stat", "file"]
+    },
+    "queryPayload": {
+      "type": "object",
+      "required": ["root", "symbols"],
+      "additionalProperties": false,
+      "properties": {
+        "root": { "$ref": "#/$defs/rootField" },
+        "kind": {
+          "type": "string",
+          "enum": ["symbol", "text", "file", "auto"],
+          "default": "symbol"
+        },
+        "symbols": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        },
+        "case_sensitive": { "type": "boolean", "default": true },
+        "context_before": { "type": "integer", "minimum": 0, "maximum": 1024 },
+        "context_after":  { "type": "integer", "minimum": 0, "maximum": 1024 },
+        "surrounding_code": {
+          "type": "string",
+          "enum": ["none", "function", "class", "auto"],
+          "default": "none"
+        },
+        "dedupe_surrounding": { "type": "boolean", "default": false },
+        "readiness_policy":   { "$ref": "#/$defs/readinessPolicy" },
+        "verify_live":        { "$ref": "#/$defs/verifyPolicy" },
+        "max_files_per_symbol":   { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "max_positions_per_file": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "max_tokens": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "max_bytes":  { "type": "integer", "minimum": 1, "maximum": 16777216 }
+      }
+    },
+    "readPayload": {
+      "type": "object",
+      "required": ["root", "uri"],
+      "additionalProperties": false,
+      "properties": {
+        "root":  { "$ref": "#/$defs/rootField" },
+        "uri":   { "type": "string", "format": "uri" },
+        "lines": {
+          "type": "object",
+          "required": ["start", "end"],
+          "additionalProperties": false,
+          "properties": {
+            "start": { "type": "integer", "minimum": 1 },
+            "end":   { "type": "integer", "minimum": 1 }
+          }
+        },
+        "bytes": {
+          "type": "object",
+          "required": ["start", "end"],
+          "additionalProperties": false,
+          "properties": {
+            "start": { "type": "integer", "minimum": 0 },
+            "end":   { "type": "integer", "minimum": 0 }
+          }
+        },
+        "max_tokens": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "max_bytes":  { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "readiness_policy": { "$ref": "#/$defs/readinessPolicy" },
+        "verify_live":      { "$ref": "#/$defs/verifyPolicy" },
+        "continuation_cursor": { "type": "string" }
+      }
+    },
+    "outlinePayload": {
+      "type": "object",
+      "required": ["root", "uri"],
+      "additionalProperties": false,
+      "properties": {
+        "root":       { "$ref": "#/$defs/rootField" },
+        "uri":        { "type": "string", "format": "uri" },
+        "symbols":    { "type": "boolean", "default": true },
+        "signatures": { "type": "boolean", "default": true },
+        "max_tokens": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "max_bytes":  { "type": "integer", "minimum": 1, "maximum": 16777216 }
+      }
+    },
+    "listFilesPayload": {
+      "type": "object",
+      "required": ["root", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "root":       { "$ref": "#/$defs/rootField" },
+        "path":       { "type": "string" },
+        "depth":      { "type": "integer", "minimum": 0 },
+        "dirs_only":  { "type": "boolean", "default": false },
+        "files_only": { "type": "boolean", "default": false },
+        "pattern":    { "type": "string" }
+      }
+    },
+    "findTextPayload": {
+      "type": "object",
+      "required": ["root", "pattern"],
+      "additionalProperties": false,
+      "properties": {
+        "root":            { "$ref": "#/$defs/rootField" },
+        "pattern":         { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "regex":           { "type": "boolean", "default": true },
+        "case_sensitive":  { "type": "boolean", "default": true },
+        "context_before":  { "type": "integer", "minimum": 0, "maximum": 1024 },
+        "context_after":   { "type": "integer", "minimum": 0, "maximum": 1024 },
+        "max_tokens":      { "type": "integer", "minimum": 1, "maximum": 1000000 }
+      }
+    },
+    "scopePayload": {
+      "type": "object",
+      "required": ["root", "scope_id"],
+      "additionalProperties": false,
+      "properties": {
+        "root":              { "$ref": "#/$defs/rootField" },
+        "scope_id":          { "type": "string", "pattern": "^scope:[0-9]+:[0-9]+:[0-9]+$" },
+        "max_tokens":        { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "max_bytes":         { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "readiness_policy":  { "$ref": "#/$defs/readinessPolicy" },
+        "verify_live":       { "$ref": "#/$defs/verifyPolicy" },
+        "continuation_cursor": { "type": "string" }
+      }
+    },
+    "indexPayload": {
+      "type": "object",
+      "required": ["root"],
+      "additionalProperties": false,
+      "properties": {
+        "root":        { "$ref": "#/$defs/rootField" },
+        "mode":        { "type": "string", "enum": ["full", "incremental"], "default": "incremental" },
+        "wait":        { "type": "boolean", "default": false },
+        "wait_timeout_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "checkPayload": {
+      "type": "object",
+      "required": ["root"],
+      "additionalProperties": false,
+      "properties": {
+        "root":           { "$ref": "#/$defs/rootField" },
+        "path":           { "type": "string" },
+        "index_age":      { "type": "boolean", "default": false },
+        "stats":          { "type": "boolean", "default": false },
+        "service_status": { "type": "boolean", "default": false }
+      }
+    },
+    "completePayload": {
+      "type": "object",
+      "required": ["root", "partial"],
+      "additionalProperties": false,
+      "properties": {
+        "root":    { "$ref": "#/$defs/rootField" },
+        "partial": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "kind":    { "type": "string", "enum": ["symbol", "file", "scope", "auto"], "default": "auto" },
+        "limit":   { "type": "integer", "minimum": 1, "maximum": 10000 }
+      }
+    },
+    "quitPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "force": { "type": "boolean", "default": false }
+      }
+    }
+  }
+}

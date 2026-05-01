@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://loc.dev/schemas/manifest.schema.json",
+  "title": "LOC manifest.json (v1)",
+  "description": "Schema for .LOC/manifest.json. Contract source: LOC_SPEC.md section 5.1 and 5.2. Phase 0 freeze: schema_version=1.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "generator_version",
+    "index_generation",
+    "build_time",
+    "root_uri",
+    "root_fingerprint",
+    "extraction_profile",
+    "language_extraction",
+    "index_state",
+    "watcher_state",
+    "checksums",
+    "counters"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "generator_version": {
+      "type": "string",
+      "description": "Build identifier of the loc binary that wrote this manifest."
+    },
+    "index_generation": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic generation counter incremented on every published snapshot."
+    },
+    "build_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Wall-clock time when this snapshot finished building (RFC 3339 UTC)."
+    },
+    "last_full_scan": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_incremental_scan": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "root_uri": {
+      "type": "string",
+      "format": "uri",
+      "description": "file:// URI of the indexed root."
+    },
+    "root_fingerprint": {
+      "type": "string",
+      "description": "Stable opaque identifier for the root directory (path + canonical case + drive on Windows)."
+    },
+    "extraction_profile": {
+      "type": "string",
+      "description": "Named profile that selects per-language extraction adapters."
+    },
+    "language_extraction": {
+      "type": "object",
+      "description": "Per-language extraction-mode summary keyed by language id.",
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["parser", "heuristic", "none"]
+      }
+    },
+    "index_state": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "building",
+        "ready",
+        "repairing",
+        "partial",
+        "degraded",
+        "corrupt"
+      ]
+    },
+    "watcher_state": {
+      "type": "string",
+      "enum": ["healthy", "backlog", "overflow", "stopped", "disabled"]
+    },
+    "dirty_path_count_estimate": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "checksums": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "files", "lineidx"],
+      "properties": {
+        "index": { "$ref": "#/$defs/binaryChecksum" },
+        "files": { "$ref": "#/$defs/binaryChecksum" },
+        "lineidx": { "$ref": "#/$defs/binaryChecksum" }
+      }
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_file_count",
+        "skipped_file_count"
+      ],
+      "properties": {
+        "source_file_count": { "type": "integer", "minimum": 0 },
+        "skipped_file_count": { "type": "integer", "minimum": 0 },
+        "skipped_reasons": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 },
+          "description": "Histogram of skip reasons keyed by file_status (e.g., binary, oversize, parse_failed)."
+        },
+        "symbol_count": { "type": "integer", "minimum": 0 },
+        "posting_count": { "type": "integer", "minimum": 0 },
+        "scope_count": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "binaryChecksum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "hex", "size_bytes"],
+      "properties": {
+        "algorithm": { "type": "string", "enum": ["xxh3-64", "sha256"] },
+        "hex": {
+          "type": "string",
+          "pattern": "^[0-9a-f]+$",
+          "description": "Lowercase hex digest covering the artifact's bytes."
+        },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

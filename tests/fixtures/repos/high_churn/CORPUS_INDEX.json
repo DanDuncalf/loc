@@ -1,0 +1,29 @@
+{
+  "corpus_id": "high_churn",
+  "purpose": "Drive watcher debounce, overflow recovery, and repairing/degraded state transitions through a deterministic replay trace.",
+  "phase": 0,
+  "baseline_files": [
+    "src/alpha.cpp",
+    "src/beta.cpp",
+    "src/gamma.cpp"
+  ],
+  "trace": "events.ndjson",
+  "expected_terminal_files": [
+    "src/alpha.cpp",
+    "src/beta.cpp",
+    "src/gamma_renamed.cpp",
+    "src/epsilon.cpp"
+  ],
+  "expected_state_sequence": [
+    { "t_ms": 0,   "index_state": "ready",     "watcher_state": "healthy" },
+    { "t_ms": 200, "index_state": "ready",     "watcher_state": "healthy" },
+    { "t_ms": 260, "index_state": "degraded",  "watcher_state": "overflow" },
+    { "t_ms": 340, "index_state": "repairing", "watcher_state": "backlog" },
+    { "t_ms": 420, "index_state": "ready",     "watcher_state": "healthy" }
+  ],
+  "race_test_hooks": [
+    "Run 1, 8, and 32 concurrent --agent:query workers across the 0-420ms timeline.",
+    "Inject randomized cancellation between t_ms=200 and t_ms=420 to exercise repair-time client behavior.",
+    "Verify no message stream emits index_state=ready while watcher_state in {overflow,backlog}."
+  ]
+}

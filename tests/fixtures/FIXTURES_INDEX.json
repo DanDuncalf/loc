@@ -1,0 +1,67 @@
+{
+  "phase": 0,
+  "purpose": "Top-level index of Phase 0 test corpora and golden agent workflow fixtures.",
+  "schemas": {
+    "manifest":         "../../schemas/manifest.schema.json",
+    "agent_envelope":   "../../schemas/agent_envelope.schema.json",
+    "ipc_request":      "../../schemas/ipc_request.schema.json",
+    "ipc_response":     "../../schemas/ipc_response.schema.json",
+    "cli_grammar":      "../../schemas/cli_grammar.json"
+  },
+  "constants_header":   "../../include/loc/format_constants.h",
+  "corpora": [
+    {
+      "id": "mixed_language",
+      "path": "repos/mixed_language",
+      "covers": ["exact-symbol navigation", "outline", "scope dedupe", "blob-replacement reads"]
+    },
+    {
+      "id": "high_churn",
+      "path": "repos/high_churn",
+      "covers": ["watcher debounce", "overflow recovery", "repairing/degraded transitions", "race tests"]
+    },
+    {
+      "id": "long_line",
+      "path": "repos/long_line",
+      "covers": ["scanner buffer edges", "line-index stress", "per-line bounds (kMaxIndexedLineBytes)"]
+    }
+  ],
+  "golden_fixtures": [
+    {
+      "id": "exact_symbol_navigation",
+      "path": "golden/exact_symbol_navigation.ndjson",
+      "corpus": "mixed_language",
+      "scenario": "ready+healthy lookup of ApplyPatch with require_ready"
+    },
+    {
+      "id": "live_index_repair_wait",
+      "path": "golden/live_index_repair_wait.ndjson",
+      "corpus": "high_churn",
+      "scenario": "watcher overflow during query with wait_for_ready"
+    },
+    {
+      "id": "blob_replacement_list_find_read",
+      "path": "golden/blob_replacement_list_find_read.ndjson",
+      "corpus": "mixed_language",
+      "scenario": "ls -> outline -> read --lines -> scope round trip"
+    },
+    {
+      "id": "missing_index_bootstrap",
+      "path": "golden/missing_index_bootstrap.ndjson",
+      "corpus": "mixed_language",
+      "scenario": "no .LOC dir; both require_ready (error) and build_if_missing (recover) variants"
+    },
+    {
+      "id": "surrounding_code_dedupe",
+      "path": "golden/surrounding_code_dedupe.ndjson",
+      "corpus": "mixed_language",
+      "scenario": "many positions inside one function -> single deduped surrounding block"
+    }
+  ],
+  "validation_rules": [
+    "Every golden NDJSON line that lacks a leading underscore key MUST validate against schemas/agent_envelope.schema.json.",
+    "Every IPC request payload referenced by a golden fixture MUST validate against schemas/ipc_request.schema.json.",
+    "Every constant referenced by a golden fixture MUST also appear in include/loc/format_constants.h.",
+    "Updating any spec text in LOC_SPEC.md, NCD_ALIGNMENT.md, or AGENTS_FORTOOL.md without updating the relevant fixture or schema is a contract drift and must fail Phase 0 verification."
+  ]
+}

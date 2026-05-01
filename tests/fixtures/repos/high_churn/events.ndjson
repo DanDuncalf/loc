@@ -1,0 +1,14 @@
+{"t_ms":0,"op":"snapshot","note":"Baseline. src/alpha.cpp src/beta.cpp src/gamma.cpp committed."}
+{"t_ms":50,"op":"modify","path":"src/alpha.cpp","summary":"add Alpha2","content_hint":"int Alpha2(const std::string& s) { return Alpha(s) + 1; }"}
+{"t_ms":75,"op":"modify","path":"src/alpha.cpp","summary":"rename Alpha2 -> AlphaPlus","content_hint":"int AlphaPlus(const std::string& s) { return Alpha(s) + 1; }"}
+{"t_ms":120,"op":"create","path":"src/delta.cpp","content_hint":"namespace churn { int Delta(const std::string& s){ return s.empty()?0:1; } }"}
+{"t_ms":150,"op":"modify","path":"src/beta.cpp","summary":"increment multiplier"}
+{"t_ms":160,"op":"modify","path":"src/beta.cpp","summary":"increment multiplier again"}
+{"t_ms":170,"op":"modify","path":"src/beta.cpp","summary":"increment multiplier again"}
+{"t_ms":200,"op":"rename","from":"src/gamma.cpp","to":"src/gamma_renamed.cpp"}
+{"t_ms":205,"op":"modify","path":"src/gamma_renamed.cpp","summary":"add doc comment"}
+{"t_ms":260,"op":"watcher_overflow","note":"Synthetic IN_Q_OVERFLOW / ReadDirectoryChangesW overflow signal.","expected_state":"degraded"}
+{"t_ms":290,"op":"create","path":"src/epsilon.cpp","content_hint":"namespace churn { int Epsilon(const std::string& s){ return s.size()*5; } }"}
+{"t_ms":310,"op":"delete","path":"src/delta.cpp"}
+{"t_ms":340,"op":"reconcile","note":"Service-driven targeted rescan of src/.","expected_state":"repairing"}
+{"t_ms":420,"op":"snapshot","note":"Expected post-reconcile snapshot.","expected_state":"ready"}

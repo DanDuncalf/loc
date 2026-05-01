@@ -1,0 +1,12 @@
+{"_fixture":"live_index_repair_wait","_purpose":"Watcher overflowed during a churn burst. With readiness=wait_for_ready the agent must see warning(index_repairing) before result, and a final ready end. Run against tests/fixtures/repos/high_churn at t_ms in [260,420]."}
+{"_request":{"cli":"loc --agent:query Beta --kind symbol --case-sensitive --json --readiness wait_for_ready","ipc":{"version":"1","request_id":"r-repair-1","command":"query","payload":{"root":"file:///fixtures/high_churn","kind":"symbol","symbols":["Beta"],"case_sensitive":true,"readiness_policy":"wait_for_ready"}}}}
+{"type":"begin","request_id":"r-repair-1","root":"file:///fixtures/high_churn","index_generation":42,"index_state":"repairing","watcher_state":"overflow","readiness_policy":"wait_for_ready","service_mode":"service","source":{"snapshot_path":"file:///fixtures/high_churn/.LOC/index-v1.bin","build_time":"2026-04-30T17:02:11Z","last_incremental_scan":"2026-04-30T17:09:51Z","language_summary":{"cpp":"parser"}}}
+{"type":"warning","request_id":"r-repair-1","code":"index_repairing","message":"watcher overflow at t_ms=260; targeted rescan in progress","impact":"partial_results"}
+{"type":"warning","request_id":"r-repair-1","code":"index_degraded","message":"watcher_state=overflow until reconcile completes","impact":"partial_results"}
+{"type":"result","request_id":"r-repair-1","symbol":"Beta","symbol_found":true,"symbol_kind_mask":["function"],"truncated":false,"files":[{"uri":"file:///fixtures/high_churn/src/beta.cpp","file_id":2,"language":"cpp","extraction_mode":"parser","file_status":"indexed","occurrence_count":1,"positions":[{"line":6,"character":5,"byte_offset":92}],"verification_state":"stat_ok","content_source":"index_metadata","indexed_hash":"xxh3:0x77f3aa9d11201d4e","live_hash":"xxh3:0x77f3aa9d11201d4e"}]}
+{"type":"end","request_id":"r-repair-1","symbol_count":1,"result_count":1,"warning_count":2,"timing":{"lookup_us":61,"format_us":24,"total_us":268431}}
+{"_assertion":"begin emitted before any expensive context read","_assertion_value":true}
+{"_assertion":"index_state must NOT report ready while watcher_state in {overflow,backlog}","_assertion_value":true}
+{"_assertion":"warning(index_repairing) appears before its associated result","_assertion_value":true}
+{"_assertion":"with readiness=require_ready, this same scenario must end with error.code=index_not_ready instead of result+end","_assertion_value":true}
+{"_assertion":"timing.total_us reflects the wait window","_assertion_value":true}

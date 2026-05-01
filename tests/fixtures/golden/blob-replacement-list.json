@@ -1,0 +1,3 @@
+{"type": "begin", "request_id": "req-ls-001", "root": "file:///repo", "index_state": "ready", "watcher_state": "healthy", "service_mode": "direct", "source": {"snapshot_path": "file:///repo/.LOC/index-v1.bin", "build_time": "2026-04-30T12:00:00Z", "last_incremental_scan": "2026-04-30T12:00:00Z"}}
+{"type": "result", "request_id": "req-ls-001", "path": "src", "depth": 2, "pattern": "*.cpp", "files": [{"uri": "file:///repo/src/math.cpp", "size_bytes": 877, "language": "cpp", "file_status": "indexed"}], "truncated": false}
+{"type": "end", "request_id": "req-ls-001", "result_count": 1, "warning_count": 0, "timing": {"lookup_us": 5, "format_us": 3, "total_us": 15}}

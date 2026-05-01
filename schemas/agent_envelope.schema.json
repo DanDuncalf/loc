@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://loc.dev/schemas/agent_envelope.schema.json",
+  "title": "LOC agent NDJSON envelope (v1)",
+  "description": "Single-line envelopes emitted by `loc --agent:<cmd> --json` and the LOC service. One JSON object per line. Contract source: LOC_SPEC.md sections 9.2, 10.3.",
+  "oneOf": [
+    { "$ref": "#/$defs/begin" },
+    { "$ref": "#/$defs/warning" },
+    { "$ref": "#/$defs/result" },
+    { "$ref": "#/$defs/end" },
+    { "$ref": "#/$defs/error" }
+  ],
+  "$defs": {
+    "begin": {
+      "type": "object",
+      "required": [
+        "type",
+        "request_id",
+        "root",
+        "index_generation",
+        "index_state",
+        "watcher_state",
+        "readiness_policy",
+        "service_mode",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "begin" },
+        "request_id": { "type": "string" },
+        "root": { "type": "string", "format": "uri" },
+        "index_generation": { "type": "integer", "minimum": 0 },
+        "index_state": { "$ref": "#/$defs/indexState" },
+        "watcher_state": { "$ref": "#/$defs/watcherState" },
+        "readiness_policy": { "$ref": "#/$defs/readinessPolicy" },
+        "service_mode": { "type": "string", "enum": ["direct", "service"] },
+        "source": {
+          "type": "object",
+          "required": ["snapshot_path", "build_time"],
+          "additionalProperties": false,
+          "properties": {
+            "snapshot_path": { "type": "string", "format": "uri" },
+            "build_time": { "type": "string", "format": "date-time" },
+            "last_incremental_scan": { "type": "string", "format": "date-time" },
+            "language_summary": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "enum": ["parser", "heuristic", "none"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "required": ["type", "request_id", "code", "message", "impact"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "warning" },
+        "request_id": { "type": "string" },
+        "code": {
+          "type": "string",
+          "enum": [
+            "index_partial",
+            "index_degraded",
+            "index_repairing",
+            "results_truncated",
+            "verification_failed"
+          ]
+        },
+        "message": { "type": "string" },
+        "impact": { "type": "string", "enum": ["informational", "partial_results", "untrusted_results"] }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["type", "request_id", "symbol", "symbol_found", "truncated", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "result" },
+        "request_id": { "type": "string" },
+        "symbol": { "type": "string" },
+        "symbol_found": { "type": "boolean" },
+        "symbol_kind_mask": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["function", "variable", "class", "other"] }
+        },
+        "truncated": { "type": "boolean" },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fileResult" }
+        }
+      }
+    },
+    "end": {
+      "type": "object",
+      "required": ["type", "request_id", "symbol_count", "result_count", "warning_count", "timing"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "end" },
+        "request_id": { "type": "string" },
+        "symbol_count": { "type": "integer", "minimum": 0 },
+        "result_count": { "type": "integer", "minimum": 0 },
+        "warning_count": { "type": "integer", "minimum": 0 },
+        "timing": {
+          "type": "object",
+          "required": ["lookup_us", "format_us", "total_us"],
+          "additionalProperties": false,
+          "properties": {
+            "lookup_us": { "type": "integer", "minimum": 0 },
+            "format_us": { "type": "integer", "minimum": 0 },
+            "total_us": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["type", "code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "error" },
+        "request_id": { "type": "string" },
+        "code": {
+          "type": "string",
+          "enum": [
+            "index_missing",
+            "index_not_ready",
+            "index_corrupt",
+            "repair_required",
+            "repair_timeout",
+            "protocol_version_mismatch",
+            "verification_failed_hard",
+            "invalid_symbol_request",
+            "invalid_read_request"
+          ]
+        },
+        "message": { "type": "string" },
+        "details": { "type": "object" }
+      }
+    },
+    "fileResult": {
+      "type": "object",
+      "required": [
+        "uri",
+        "file_id",
+        "language",
+        "extraction_mode",
+        "file_status",
+        "occurrence_count",
+        "positions",
+        "verification_state",
+        "content_source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "uri": { "type": "string", "format": "uri" },
+        "file_id": { "type": "integer", "minimum": 1 },
+        "language": { "type": "string" },
+        "extraction_mode": { "type": "string", "enum": ["parser", "heuristic", "none"] },
+        "file_status": {
+          "type": "string",
+          "enum": ["indexed", "skipped", "parse_failed", "binary", "oversize"]
+        },
+        "occurrence_count": { "type": "integer", "minimum": 0 },
+        "positions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/position" }
+        },
+        "surrounding": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/scopeBlock" }
+        },
+        "verification_state": {
+          "type": "string",
+          "enum": ["stat_ok", "file_ok", "stale", "missing", "unchecked"]
+        },
+        "content_source": {
+          "type": "string",
+          "enum": ["index_metadata", "live_read", "exact_text"]
+        },
+        "indexed_hash": { "type": "string" },
+        "live_hash": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "continuation_cursor": { "type": "string" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["line", "character", "byte_offset"],
+      "additionalProperties": false,
+      "properties": {
+        "line": { "type": "integer", "minimum": 1 },
+        "character": { "type": "integer", "minimum": 1 },
+        "byte_offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "scopeBlock": {
+      "type": "object",
+      "required": ["scope_id", "scope_kind", "start_line", "end_line", "content_source"],
+      "additionalProperties": false,
+      "properties": {
+        "scope_id": {
+          "type": "string",
+          "pattern": "^scope:[0-9]+:[0-9]+:[0-9]+$"
+        },
+        "scope_kind": {
+          "type": "string",
+          "enum": ["function", "class", "module", "block"]
+        },
+        "scope_name": { "type": "string" },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "content": { "type": "string" },
+        "deduped": { "type": "boolean" },
+        "scope_hash": { "type": "string" },
+        "content_source": {
+          "type": "string",
+          "enum": ["index_metadata", "live_read", "exact_text"]
+        },
+        "live_hash": { "type": "string" },
+        "truncated": { "type": "boolean" },
+        "continuation_cursor": { "type": "string" }
+      }
+    },
+    "indexState": {
+      "type": "string",
+      "enum": ["missing", "building", "ready", "repairing", "partial", "degraded", "corrupt"]
+    },
+    "watcherState": {
+      "type": "string",
+      "enum": ["healthy", "backlog", "overflow", "stopped", "disabled"]
+    },
+    "readinessPolicy": {
+      "type": "string",
+      "enum": ["build_if_missing", "wait_for_ready", "repair_if_needed", "require_ready"]
+    }
+  }
+}

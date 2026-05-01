@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://loc.dev/schemas/cli_grammar.json",
+  "title": "LOC CLI grammar reference (v1)",
+  "description": "Phase 0 freeze of the canonical agent CLI surface and shared flags. The narrative source is LOC_SPEC.md sections 10.1 and 10.2 plus NCD_ALIGNMENT.md. This is a reference document, not a JSON Schema for an instance: tests should treat it as the authoritative enumeration of accepted commands and flags.",
+  "type": "object",
+  "required": ["agent_switch_prefix", "agent_commands", "shared_flags", "human_short_flags", "service_commands"],
+  "additionalProperties": false,
+  "properties": {
+    "agent_switch_prefix": {
+      "type": "string",
+      "const": "--agent:"
+    },
+    "agent_commands": {
+      "type": "object",
+      "description": "Canonical agent-mode commands. Top-level subcommand aliases (e.g. `loc query`) may exist for convenience, but tests and docs treat `--agent:<cmd>` as the canonical form.",
+      "additionalProperties": false,
+      "required": [
+        "query", "ls", "tree", "outline", "read", "scope",
+        "index", "check", "complete", "quit", "help"
+      ],
+      "properties": {
+        "query": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Search the index. NCD-shared meaning."
+        },
+        "ls": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "List live filesystem contents. NCD-shared meaning."
+        },
+        "tree": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Return hierarchy from indexed/project data. NCD-shared meaning."
+        },
+        "outline": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Return symbols/signatures/ranges without full bodies. LOC-specific."
+        },
+        "read": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Return live file content, optionally bounded by line/byte/token limits. LOC-specific."
+        },
+        "scope": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Return live content for an indexed function/class/module scope. LOC-specific."
+        },
+        "index": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Build, repair, or wait for the project-local .LOC index. LOC-specific."
+        },
+        "check": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Report existence/readiness/stats/service status. NCD-shared meaning."
+        },
+        "complete": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Return shell/agent completion candidates. NCD-shared meaning."
+        },
+        "quit": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Request graceful service shutdown. NCD-shared meaning."
+        },
+        "help": {
+          "$ref": "#/$defs/commandSpec",
+          "description": "Show agent command help. NCD-shared meaning."
+        }
+      }
+    },
+    "shared_flags": {
+      "type": "object",
+      "description": "Long flags whose meaning is identical across NCD and LOC.",
+      "additionalProperties": false,
+      "required": ["--json", "--limit", "--depth", "--pattern", "--service-status", "--stats"],
+      "properties": {
+        "--json":           { "$ref": "#/$defs/flagSpec" },
+        "--limit":          { "$ref": "#/$defs/flagSpec" },
+        "--depth":          { "$ref": "#/$defs/flagSpec" },
+        "--pattern":        { "$ref": "#/$defs/flagSpec" },
+        "--service-status": { "$ref": "#/$defs/flagSpec" },
+        "--stats":          { "$ref": "#/$defs/flagSpec" }
+      }
+    },
+    "human_short_flags": {
+      "type": "object",
+      "description": "Short flags reused from NCD's human CLI. See NCD_ALIGNMENT.md.",
+      "additionalProperties": false,
+      "properties": {
+        "-i": { "type": "string", "const": "include hidden files/directories" },
+        "-a": { "type": "string", "const": "include all normally filtered files" },
+        "-z": { "type": "string", "const": "fuzzy matching where supported" },
+        "-d": { "type": "string", "const": "depth limit" },
+        "-r": { "type": "string", "const": "rebuild/repair index" },
+        "-c": { "type": "string", "const": "edit configuration" },
+        "-v": { "type": "string", "const": "print version" },
+        "-?": { "type": "string", "const": "show help" }
+      }
+    },
+    "service_commands": {
+      "type": "object",
+      "description": "loc_service entry-point commands. Mirrors NCD's separate service binary.",
+      "additionalProperties": false,
+      "required": ["start", "stop", "status"],
+      "properties": {
+        "start":  { "$ref": "#/$defs/commandSpec" },
+        "stop":   { "$ref": "#/$defs/commandSpec" },
+        "status": { "$ref": "#/$defs/commandSpec" }
+      }
+    }
+  },
+  "$defs": {
+    "commandSpec": {
+      "type": "object",
+      "required": ["positional", "flags"],
+      "additionalProperties": false,
+      "properties": {
+        "positional": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/positionalSpec" }
+        },
+        "flags": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^--[a-z][a-z0-9-]*$" }
+        }
+      }
+    },
+    "positionalSpec": {
+      "type": "object",
+      "required": ["name", "required"],
+      "additionalProperties": false,
+      "properties": {
+        "name":     { "type": "string" },
+        "required": { "type": "boolean" },
+        "kind":     { "type": "string", "enum": ["string", "path", "scope-id", "glob", "term"] }
+      }
+    },
+    "flagSpec": {
+      "type": "object",
+      "required": ["takes_value", "applies_to"],
+      "additionalProperties": false,
+      "properties": {
+        "takes_value": { "type": "boolean" },
+        "applies_to":  {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "agent_switch_prefix": "--agent:",
+      "agent_commands": {
+        "query": {
+          "positional": [
+            { "name": "term", "required": true, "kind": "term" }
+          ],
+          "flags": [
+            "--kind", "--case-sensitive", "--limit", "--json",
+            "--context-before", "--context-after",
+            "--surrounding-code", "--dedupe-surrounding",
+            "--readiness", "--verify-live",
+            "--max-tokens", "--max-bytes",
+            "--max-files-per-symbol", "--max-positions-per-file",
+            "--out"
+          ]
+        },
+        "ls": {
+          "positional": [
+            { "name": "path", "required": true, "kind": "path" }
+          ],
+          "flags": ["--depth", "--dirs-only", "--files-only", "--pattern", "--json", "--out"]
+        },
+        "tree": {
+          "positional": [
+            { "name": "path", "required": true, "kind": "path" }
+          ],
+          "flags": ["--depth", "--flat", "--json", "--out"]
+        },
+        "outline": {
+          "positional": [
+            { "name": "file", "required": true, "kind": "path" }
+          ],
+          "flags": ["--symbols", "--signatures", "--json", "--out"]
+        },
+        "read": {
+          "positional": [
+            { "name": "file", "required": true, "kind": "path" }
+          ],
+          "flags": ["--lines", "--bytes", "--max-tokens", "--max-bytes", "--json", "--out"]
+        },
+        "scope": {
+          "positional": [
+            { "name": "scope-id", "required": true, "kind": "scope-id" }
+          ],
+          "flags": ["--max-tokens", "--max-bytes", "--json", "--out"]
+        },
+        "index": {
+          "positional": [
+            { "name": "root", "required": true, "kind": "path" }
+          ],
+          "flags": ["--full", "--incremental", "--wait", "--json", "--out"]
+        },
+        "check": {
+          "positional": [
+            { "name": "path", "required": false, "kind": "path" }
+          ],
+          "flags": ["--index-age", "--stats", "--service-status", "--json", "--out"]
+        },
+        "complete": {
+          "positional": [
+            { "name": "partial", "required": true, "kind": "string" }
+          ],
+          "flags": ["--kind", "--limit", "--json", "--out"]
+        },
+        "quit": {
+          "positional": [],
+          "flags": ["--json"]
+        },
+        "help": {
+          "positional": [],
+          "flags": []
+        }
+      }
+    }
+  ]
+}

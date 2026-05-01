@@ -1,0 +1,1 @@
+{"type": "error", "request_id": "req-missing-001", "code": "index_missing", "message": "Project .LOC index is missing and readiness policy does not allow building.", "details": {"readiness_policy": "require_ready", "suggested_remediation": "loc --agent:index --full"}}

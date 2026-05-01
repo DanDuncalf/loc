@@ -1,0 +1,79 @@
+{
+  "$schema": "https://loc.dev/schemas/cli_grammar.json",
+  "corpus_id": "mixed_language",
+  "purpose": "Cross-language exact-symbol navigation, casing/spelling variants, and outline/scope verification.",
+  "phase": 0,
+  "files": [
+    {
+      "path": "src/patch.cpp",
+      "language": "cpp",
+      "expected_extraction": "parser",
+      "symbols": [
+        { "name": "ApplyPatch", "kind": "function", "line": 9 },
+        { "name": "PatchEngine", "kind": "class", "line": 17 },
+        { "name": "RunBatch", "kind": "function", "line": 28 }
+      ]
+    },
+    {
+      "path": "src/patch.h",
+      "language": "cpp",
+      "expected_extraction": "parser",
+      "symbols": [
+        { "name": "ApplyPatch", "kind": "function", "line": 11 },
+        { "name": "RunBatch", "kind": "function", "line": 12 }
+      ]
+    },
+    {
+      "path": "src/util.py",
+      "language": "python",
+      "expected_extraction": "heuristic",
+      "symbols": [
+        { "name": "apply_patch", "kind": "function", "line": 9 },
+        { "name": "PatchEngine", "kind": "class", "line": 14 },
+        { "name": "run_batch", "kind": "function", "line": 23 }
+      ]
+    },
+    {
+      "path": "src/server.go",
+      "language": "go",
+      "expected_extraction": "heuristic",
+      "symbols": [
+        { "name": "ApplyPatch", "kind": "function", "line": 8 },
+        { "name": "PatchEngine", "kind": "class", "line": 16 },
+        { "name": "RunBatch", "kind": "function", "line": 26 }
+      ]
+    },
+    {
+      "path": "src/client.js",
+      "language": "javascript",
+      "expected_extraction": "heuristic",
+      "symbols": [
+        { "name": "applyPatch", "kind": "function", "line": 4 },
+        { "name": "PatchEngine", "kind": "class", "line": 8 },
+        { "name": "runBatch", "kind": "function", "line": 19 }
+      ]
+    },
+    {
+      "path": "src/lib.rs",
+      "language": "rust",
+      "expected_extraction": "heuristic",
+      "symbols": [
+        { "name": "apply_patch", "kind": "function", "line": 4 },
+        { "name": "PatchEngine", "kind": "class", "line": 11 },
+        { "name": "run_batch", "kind": "function", "line": 27 }
+      ]
+    }
+  ],
+  "expected_aggregates": {
+    "case_sensitive_files_ApplyPatch_pascal": 3,
+    "case_sensitive_files_apply_patch_snake": 2,
+    "case_sensitive_files_applyPatch_camel": 1,
+    "PatchEngine_files": 5,
+    "TODO_text_match_files": 5
+  },
+  "notes": [
+    "Cross-language symbol parity is intentional: identical semantics, different identifier casings.",
+    "All TODO markers exist so text-mode and exact-symbol modes can be compared on the same corpus.",
+    "Line numbers reflect the committed file content; updating any source file requires rerunning the corpus indexer."
+  ]
+}
