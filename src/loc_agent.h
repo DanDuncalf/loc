@@ -15,6 +15,9 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out_request);
 // Outputs to std::cout in compact text or JSON depending on request.json.
 int ExecuteAgentRequest(const AgentRequest& request);
 
+// Execute an agent request, writing output to the provided stream.
+int ExecuteAgentRequest(const AgentRequest& request, std::ostream& out);
+
 // Main entry point for agent mode.
 int RunAgentMode(int argc, char* argv[]);
 

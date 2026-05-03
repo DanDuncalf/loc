@@ -262,6 +262,10 @@ struct SearchOptions {
     bool includeComments = true;   // Include preceding comment blocks
     bool caseSensitive = false;    // --case-sensitive: enable case sensitive search
     bool globMode = false;         // --glob: use glob patterns (* and ?) instead of regex
+    bool filesOnly = false;        // --files: print each matching file once
+    int contextLines = 0;          // --context [N]: equivalent to -bN -aN
+    std::string kind = "auto";     // --kind auto|function|variable|class|text
+    std::string role = "all";      // --role all|definition|assignment|read
 };
 SearchOptions searchOpts;
 
@@ -513,7 +517,7 @@ const std::vector<FuncPattern>* getFuncPatterns(const std::string& ext) {
         std::unordered_map<std::string, std::vector<FuncPattern>> m;
         
         // C-style languages
-        const char* cStylePattern = R"(^\s*(?:\w+[\s*&]+)+\w+\s*\([^)]*\)\s*(?:const\s*)?\{?\s*$)";
+        const char* cStylePattern = R"(^\s*(?:\w+[\s*&]+)+\w+\s*\([^)]*\)\s*(?:const\s*)?\{?)";
         for (auto& e : {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".cs", ".java", ".kt", ".m", ".mm"}) {
             m[e] = {FuncPattern(cStylePattern, true, false)};
         }
@@ -646,6 +650,146 @@ const std::vector<FuncPattern>* getFuncPatterns(const std::string& ext) {
     auto it = patterns.find(ext);
     if (it == patterns.end()) return nullptr;
     return &it->second;
+}
+
+// Class definition patterns per extension
+const std::vector<FuncPattern>* getClassPatterns(const std::string& ext) {
+    static const std::unordered_map<std::string, std::vector<FuncPattern>> patterns = []() {
+        std::unordered_map<std::string, std::vector<FuncPattern>> m;
+        const char* cStyleClass = R"(^\s*(?:class|struct|enum\s+class|interface)\s+\w+)";
+        for (auto& e : {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".cs", ".java", ".kt", ".m", ".mm", ".scala"}) {
+            m[e] = {FuncPattern(cStyleClass, false, false)};
+        }
+        m[".py"] = {FuncPattern(R"(^\s*class\s+\w+)", false, false)};
+        m[".pyw"] = m[".py"];
+        m[".js"] = {FuncPattern(R"(^\s*class\s+\w+)", false, false)};
+        m[".jsx"] = m[".js"];
+        m[".ts"] = m[".js"];
+        m[".tsx"] = m[".js"];
+        m[".go"] = {FuncPattern(R"(^\s*type\s+\w+\s+(?:struct|interface))", false, false)};
+        m[".rs"] = {FuncPattern(R"(^\s*(?:pub\s+)?(?:struct|enum|trait|impl)\s+\w+)", false, false)};
+        m[".rb"] = {FuncPattern(R"(^\s*class\s+\w+)", false, false)};
+        m[".php"] = {FuncPattern(R"(\bclass\s+\w+)", false, false)};
+        m[".swift"] = {FuncPattern(R"(^\s*class\s+\w+|^\s*struct\s+\w+|^\s*enum\s+\w+|^\s*protocol\s+\w+)", false, false)};
+        return m;
+    }();
+    auto it = patterns.find(ext);
+    if (it == patterns.end()) return nullptr;
+    return &it->second;
+}
+
+// Variable definition patterns per extension
+const std::vector<FuncPattern>* getVariablePatterns(const std::string& ext) {
+    static const std::unordered_map<std::string, std::vector<FuncPattern>> patterns = []() {
+        std::unordered_map<std::string, std::vector<FuncPattern>> m;
+        const char* cStyleVar = R"(^\s*(?:const\s+)?(?:[\w:\*&<>\t ]+)[\t ]+\w+[\t ]*[=;])";
+        for (auto& e : {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".cs", ".java", ".kt", ".m", ".mm", ".scala"}) {
+            m[e] = {FuncPattern(cStyleVar, false, false)};
+        }
+        m[".py"] = {FuncPattern(R"(^\s*\w+\s*=)", false, false)};
+        m[".pyw"] = m[".py"];
+        m[".js"] = {FuncPattern(R"(^\s*(?:let|const|var)\s+\w+)", false, false)};
+        m[".jsx"] = m[".js"];
+        m[".ts"] = m[".js"];
+        m[".tsx"] = m[".js"];
+        m[".go"] = {FuncPattern(R"(^\s*\w+\s*:=)", false, false)};
+        m[".rs"] = {FuncPattern(R"(^\s*let\s+(?:mut\s+)?\w+)", false, false)};
+        m[".rb"] = {FuncPattern(R"(^\s*@?\w+\s*=)", false, false)};
+        m[".php"] = {FuncPattern(R"(^\s*\$\w+)", false, false)};
+        m[".swift"] = {FuncPattern(R"(^\s*(?:let|var)\s+\w+)", false, false)};
+        return m;
+    }();
+    auto it = patterns.find(ext);
+    if (it == patterns.end()) return nullptr;
+    return &it->second;
+}
+
+bool matchesKindFilter(const std::string& line, const std::string& ext, const std::string& kind) {
+    if (kind == "auto" || kind == "text" || kind.empty()) return true;
+    const std::vector<FuncPattern>* patterns = nullptr;
+    if (kind == "function") patterns = getFuncPatterns(ext);
+    else if (kind == "class") patterns = getClassPatterns(ext);
+    else if (kind == "variable") patterns = getVariablePatterns(ext);
+    if (!patterns) return true; // unknown kind -> no filter
+    for (const auto& pat : *patterns) {
+        if (std::regex_search(line, pat.regex)) {
+            if (pat.skipIfSemicolon && line.find(';') != std::string::npos) continue;
+            if (pat.needBrace && line.find('{') == std::string::npos &&
+                line.find(';') != std::string::npos) continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Role classification patterns
+// Returns: "definition", "assignment", "read", or "unknown"
+std::string classifyLineRole(const std::string& line, const std::string& ext) {
+    // Definition patterns
+    auto matchDef = [&]() -> bool {
+        // Function/class/struct definitions
+        // C-like: return_type name(params) or class/struct/enum
+        std::regex defPatterns[] = {
+            // Function definitions
+            std::regex(R"re(^\s*(?:static\s+|virtual\s+|inline\s+|explicit\s+|friend\s+)*(?:\w+[\s*&:<>~]+)+\w+\s*\([^)]*\)\s*(?:const\s*|override\s*|final\s*|noexcept\s*)*\s*(?:\{|;))re", std::regex::ECMAScript),
+            // Class/struct/enum/interface/namespace/template declarations
+            std::regex(R"re(^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct|enum|interface|namespace)\s+\w+)re", std::regex::ECMAScript),
+            // Type aliases
+            std::regex(R"(^\s*(?:using|typedef)\s+)", std::regex::ECMAScript),
+        };
+        for (const auto& re : defPatterns) {
+            if (std::regex_search(line, re)) return true;
+        }
+        // Python-style
+        if (ext == ".py" || ext == ".pyw") {
+            static std::regex pyDef(R"(^\s*def\s+\w+|^\s*class\s+\w+|^\s*@\w+)", std::regex::ECMAScript);
+            if (std::regex_search(line, pyDef)) return true;
+        }
+        // JavaScript/TypeScript
+        if (ext == ".js" || ext == ".jsx" || ext == ".ts" || ext == ".tsx") {
+            static std::regex jsDef(R"re(^\s*(?:function\s+\w+|class\s+\w+|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=))re", std::regex::ECMAScript);
+            if (std::regex_search(line, jsDef)) return true;
+        }
+        // Go
+        if (ext == ".go") {
+            static std::regex goDef(R"re(^\s*func\s+\w+|^\s*type\s+\w+\s+(?:struct|interface)|^\s*var\s+\w+\s*=|^\s*const\s+\w+\s*=)re", std::regex::ECMAScript);
+            if (std::regex_search(line, goDef)) return true;
+        }
+        // Rust
+        if (ext == ".rs") {
+            static std::regex rsDef(R"re(^\s*(?:pub\s+)?(?:fn\s+\w+|struct\s+\w+|enum\s+\w+|trait\s+\w+|type\s+\w+|let\s+(?:mut\s+)?\w+\s*=))re", std::regex::ECMAScript);
+            if (std::regex_search(line, rsDef)) return true;
+        }
+        // Ruby
+        if (ext == ".rb") {
+            static std::regex rbDef(R"(^\s*def\s+\w+|^\s*class\s+\w+|^\s*module\s+\w+)", std::regex::ECMAScript);
+            if (std::regex_search(line, rbDef)) return true;
+        }
+        // PHP
+        if (ext == ".php") {
+            static std::regex phpDef(R"(\bfunction\s+\w+|\bclass\s+\w+|\$\w+\s*=)", std::regex::ECMAScript);
+            if (std::regex_search(line, phpDef)) return true;
+        }
+        // Swift
+        if (ext == ".swift") {
+            static std::regex swiftDef(R"re(^\s*(?:func\s+\w+|class\s+\w+|struct\s+\w+|enum\s+\w+|let\s+\w+\s*=|var\s+\w+\s*=))re", std::regex::ECMAScript);
+            if (std::regex_search(line, swiftDef)) return true;
+        }
+        return false;
+    };
+    
+    // Check definition first
+    if (matchDef()) return "definition";
+    
+    // Assignment patterns
+    if (line.find('=') != std::string::npos && line.find("==") == std::string::npos) {
+        // Check for assignment-like operators: =, +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=, :=
+        static std::regex assignOp(R"re([^=!<>]=[^=]|[\+\-*/%&|^]=|<<=|>>=|:=)re", std::regex::ECMAScript);
+        if (std::regex_search(line, assignOp)) return "assignment";
+    }
+    
+    // Fallback: it's a read usage
+    return "read";
 }
 
 // Find matching brace/paren positions for block extraction
@@ -893,6 +1037,18 @@ SearchFileResult searchInFile(const fs::path& filepath) {
     // Search each line
     for (size_t i = 0; i < lines.size(); ++i) {
         if (std::regex_search(lines[i], searchRegex)) {
+            if (!matchesKindFilter(lines[i], ext, searchOpts.kind)) {
+                continue;
+            }
+            // Role filtering
+            if (searchOpts.role != "all") {
+                std::string lineRole = classifyLineRole(lines[i], ext);
+                if ((searchOpts.role == "definition" && lineRole != "definition") ||
+                    (searchOpts.role == "assignment" && lineRole != "assignment") ||
+                    (searchOpts.role == "read" && lineRole != "read")) {
+                    continue;
+                }
+            }
             SearchMatch match;
             match.lineNumber = i + 1;  // 1-based
             match.lineContent = lines[i];
@@ -1444,6 +1600,22 @@ void printSearchResults() {
         return;
     }
     
+    // File-only mode
+    if (searchOpts.filesOnly) {
+        std::cout << "\n========================================" << std::endl;
+        std::cout << "Matching Files" << std::endl;
+        std::cout << "========================================" << std::endl;
+        std::cout << "Pattern: " << searchOpts.pattern << std::endl;
+        std::cout << "Files with matches: " << filesWithMatches << std::endl;
+        std::cout << "Total matches: " << totalMatches << std::endl;
+        std::cout << "========================================" << std::endl;
+        for (const auto& fileResult : searchResults) {
+            if (fileResult.matches.empty()) continue;
+            std::cout << fs::absolute(fileResult.filepath).string() << std::endl;
+        }
+        return;
+    }
+    
     std::cout << "\n========================================" << std::endl;
     std::cout << "Search Results" << std::endl;
     std::cout << "========================================" << std::endl;
@@ -1451,10 +1623,14 @@ void printSearchResults() {
     std::cout << "Files with matches: " << filesWithMatches << std::endl;
     std::cout << "Total matches: " << totalMatches << std::endl;
     std::cout << "Context: ";
-    if (searchOpts.beforeLines > 0) std::cout << "-b" << searchOpts.beforeLines << " ";
-    if (searchOpts.afterLines > 0) std::cout << "-a" << searchOpts.afterLines << " ";
-    if (searchOpts.blockLevels > 0) std::cout << "block" << searchOpts.blockLevels << " ";
-    if (searchOpts.wholeFunction) std::cout << "function ";
+    if (searchOpts.contextLines > 0) {
+        std::cout << "--context " << searchOpts.contextLines << " ";
+    } else {
+        if (searchOpts.beforeLines > 0) std::cout << "--before " << searchOpts.beforeLines << " ";
+        if (searchOpts.afterLines > 0) std::cout << "--after " << searchOpts.afterLines << " ";
+    }
+    if (searchOpts.blockLevels > 0) std::cout << "--block-levels " << searchOpts.blockLevels << " ";
+    if (searchOpts.wholeFunction) std::cout << "--scope function ";
     std::cout << std::endl;
     std::cout << "========================================" << std::endl;
     
@@ -1580,58 +1756,58 @@ void printSearchResults() {
 }
 
 void printUsage(const char* programName) {
-    std::cout << "loc - Lines of Code Counter with Code Search" << std::endl;
+    std::cout << "loc - Locate code in the current project" << std::endl;
     std::cout << "\nUsage:" << std::endl;
-    std::cout << "  " << programName << " [directory] [options]" << std::endl;
-    std::cout << "  " << programName << " <pattern> [directory] [search-options]" << std::endl;
-    std::cout << "\nGeneral Options:" << std::endl;
-    std::cout << "  /?          Show this help message" << std::endl;
-    std::cout << "  /help       Show this help message" << std::endl;
-    std::cout << "  /tree       Show directory tree with file type breakdown" << std::endl;
-    std::cout << "  /summary    Show summary statistics by file type" << std::endl;
-    std::cout << "  -d#         Max directory depth (-d0 = current only, -d1 = 1 level)" << std::endl;
-    std::cout << "  --depth#    Same as -d# (e.g., --depth2)" << std::endl;
-    std::cout << "\nSearch Options:" << std::endl;
-    std::cout << "  <pattern>   Regex pattern to search for (activates search mode)" << std::endl;
-    std::cout << "  -b#         Show # lines before each match (e.g., -b5)" << std::endl;
-    std::cout << "  -a#         Show # lines after each match (e.g., -a8)" << std::endl;
-    std::cout << "  block#      Show surrounding # brace/paren blocks (e.g., block1)" << std::endl;
-    std::cout << "  function    Show entire function containing each match" << std::endl;
-    std::cout << "  --glob      Use glob patterns (* and ?) instead of regex" << std::endl;
-    std::cout << "  --case-sensitive  Enable case-sensitive search (default: insensitive)" << std::endl;
-    std::cout << "\nOutput Format Options:" << std::endl;
-    std::cout << "  --agent     Clean output for AI agents (no line numbers, no markers)" << std::endl;
-    std::cout << "  --no-lines  Hide line numbers in output" << std::endl;
-    std::cout << "  --no-marker Hide >>> marker on match lines" << std::endl;
-    std::cout << "  --no-comments Disable smart comment inclusion" << std::endl;
-    std::cout << "\nSearch Examples:" << std::endl;
-    std::cout << "  " << programName << " foo\\(\\) -b5 -a8       # Find foo(), show 5 lines before, 8 after" << std::endl;
-    std::cout << "  " << programName << " class.*Widget function  # Find classes, show entire function/class" << std::endl;
-    std::cout << "  " << programName << " GetUserData . function  # Find GetUserData in current dir" << std::endl;
-    std::cout << "  " << programName << " if.*error . block1      # Find if blocks containing 'error'" << std::endl;
-    std::cout << "  " << programName << " std::.*vector src -b3   # Find std::vector usages in src/" << std::endl;
-    std::cout << "  " << programName << " " << "Get*Data --glob" << "         # Glob pattern: Get*Data matches GetUserData, etc." << std::endl;
-    std::cout << "  " << programName << " " << "test_?.cpp --glob" << "      # Glob: test_1.cpp, test_a.cpp, etc." << std::endl;
-    std::cout << "  " << programName << " " << "MyClass -i" << "             # Case-sensitive search for MyClass" << std::endl;
-    std::cout << "\nPattern Matching:" << std::endl;
-    std::cout << "  By default, search uses regex patterns and is case-insensitive." << std::endl;
-    std::cout << "  Use --glob for shell-style wildcards (* = any chars, ? = single char)." << std::endl;
-    std::cout << "  Use --case-sensitive (or -i) for exact case matching." << std::endl;
-    std::cout << "\nLOC Counting Examples:" << std::endl;
-    std::cout << "  " << programName << "                      # Count LOC in current directory" << std::endl;
-    std::cout << "  " << programName << " /tree               # Show directory tree view" << std::endl;
-    std::cout << "  " << programName << " /summary            # Show summary by file type" << std::endl;
-    std::cout << "  " << programName << " . /tree /summary    # Show tree and summary" << std::endl;
-    std::cout << "  " << programName << " src /summary        # Analyze src/ directory" << std::endl;
-    std::cout << "  " << programName << " . -d0 /summary      # Current directory only (no subdirs)" << std::endl;
-    std::cout << "  " << programName << " . --depth2 /summary # Max 2 levels deep" << std::endl;
-    std::cout << "\nAgent Mode Examples:" << std::endl;
-    std::cout << "  " << programName << " GetUser . --agent       # Clean output for AI processing" << std::endl;
-    std::cout << "  " << programName << " config --agent function # Full functions, no formatting" << std::endl;
+    std::cout << "  " << programName << " <term> [path] [options]" << std::endl;
+    std::cout << "  " << programName << " <term> --path <path> [options]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "  " << programName << " --count [path] [count-options]" << std::endl;
+    std::cout << "  " << programName << " --summary [path] [count-options]" << std::endl;
+    std::cout << "  " << programName << " --tree [path] [count-options]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "  " << programName << " --agent:<cmd> [options...]" << std::endl;
+    std::cout << "  " << programName << " -? | --help" << std::endl;
+    std::cout << "  " << programName << " -v | --version" << std::endl;
+    std::cout << "\nHuman locate options:" << std::endl;
+    std::cout << "  --path <path>           Explicit search root (default: current directory)" << std::endl;
+    std::cout << "  --files                 Print each matching file once (no matching lines)" << std::endl;
+    std::cout << "  --context [N]           Show N lines before and after each match (default: 2)" << std::endl;
+    std::cout << "  --before N, -bN         Show N lines before each match" << std::endl;
+    std::cout << "  --after N, -aN          Show N lines after each match" << std::endl;
+    std::cout << "  --scope function|class|block  Show whole containing scope" << std::endl;
+    std::cout << "  --block-levels N        Brace/paren levels for block scope" << std::endl;
+    std::cout << "  --kind auto|function|variable|class|text  Kind filtering" << std::endl;
+    std::cout << "  --role all|definition|assignment|read     Role filtering" << std::endl;
+    std::cout << "  --glob                  Use glob patterns (* and ?) instead of regex" << std::endl;
+    std::cout << "  --case-sensitive        Enable case-sensitive search (default: insensitive)" << std::endl;
+    std::cout << "  --no-lines              Hide line numbers" << std::endl;
+    std::cout << "  --no-marker             Hide match marker" << std::endl;
+    std::cout << "  --no-comments           Disable smart comment inclusion" << std::endl;
+    std::cout << "\nCount options:" << std::endl;
+    std::cout << "  --count [path]          Count lines of code" << std::endl;
+    std::cout << "  --summary [path]        Show summary by file type" << std::endl;
+    std::cout << "  --tree [path]           Show directory tree report" << std::endl;
+    std::cout << "  --depth N, -dN          Max directory depth" << std::endl;
+    std::cout << "\nAgent Mode:" << std::endl;
+    std::cout << "  --agent:<cmd>           Machine-readable agent commands" << std::endl;
+    std::cout << "  --agent:help            Show full agent command help" << std::endl;
+    std::cout << "\nLocate Examples:" << std::endl;
+    std::cout << "  " << programName << " ApplyPatch              # Locate ApplyPatch in current directory" << std::endl;
+    std::cout << "  " << programName << " ApplyPatch src          # Locate in src/" << std::endl;
+    std::cout << "  " << programName << " \"TODO|FIXME\" src        # Regex search" << std::endl;
+    std::cout << "  " << programName << " \"Get*Data\" --glob       # Glob pattern search" << std::endl;
+    std::cout << "  " << programName << " foo --context 3         # Show 3 lines of context" << std::endl;
+    std::cout << "  " << programName << " foo --files             # List matching files only" << std::endl;
+    std::cout << "\nCount Examples:" << std::endl;
+    std::cout << "  " << programName << " --count                 # Count in current directory" << std::endl;
+    std::cout << "  " << programName << " --count src             # Count in src/" << std::endl;
+    std::cout << "  " << programName << " --summary src           # Summary by file type" << std::endl;
+    std::cout << "  " << programName << " --tree .                # Tree report" << std::endl;
+    std::cout << "  " << programName << " --count . --summary --tree  # Combined reports" << std::endl;
     std::cout << "\nNotes:" << std::endl;
-    std::cout << "  - Pattern matching uses ECMAScript regex syntax" << std::endl;
-    std::cout << "  - Search is case-insensitive" << std::endl;
-    std::cout << "  - Special chars ( ) [ ] etc. in patterns need escaping with \\" << std::endl;
+    std::cout << "  - Pattern matching uses ECMAScript regex syntax by default" << std::endl;
+    std::cout << "  - Search is case-insensitive unless --case-sensitive is used" << std::endl;
+    std::cout << "  - Special chars in patterns need escaping with \\ " << std::endl;
     std::cout << "  - Supports 60+ programming languages" << std::endl;
 }
 
@@ -1644,134 +1820,309 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    enum class Mode { Locate, Count, Help, Version };
+    Mode mode = Mode::Locate;
     fs::path searchDir = fs::current_path();
-    bool dirSet = false;
-    bool patternSet = false;
-    
+    std::string explicitPath;
+    bool hasExplicitPath = false;
+    std::vector<std::string> positionals;
+
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
+        std::string argLower = toLower(arg);
         
-        // Convert to lowercase for case-insensitive comparison
-        std::string argLower = arg;
-        for (char& c : argLower) {
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        // Help
+        if (argLower == "--help" || argLower == "-help" || argLower == "-?" || 
+            argLower == "-h" || argLower == "/?" || argLower == "/help" || argLower == "/h") {
+            printUsage(argv[0]);
+            return 0;
         }
         
-        // Check for options (any arg starting with / or -)
-        bool isOption = (arg[0] == '/' || arg[0] == '-');
+        // Version
+        if (argLower == "--version" || argLower == "-version" || argLower == "-v") {
+            std::cout << "loc version 1.0" << std::endl;
+            return 0;
+        }
         
-        // Parse -b# (lines before)
-        if (isOption && argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'b') {
+        // Count/report mode flags
+        if (argLower == "--count") {
+            mode = Mode::Count;
+            continue;
+        }
+        if (argLower == "--summary") {
+            mode = Mode::Count;
+            showSummary = true;
+            continue;
+        }
+        if (argLower == "--tree") {
+            mode = Mode::Count;
+            showTree = true;
+            continue;
+        }
+        
+        // Explicit path
+        if (argLower == "--path") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --path requires a path argument." << std::endl;
+                return 1;
+            }
+            explicitPath = argv[++i];
+            hasExplicitPath = true;
+            continue;
+        }
+        
+        // Context
+        if (argLower == "--context") {
+            if (i + 1 < argc) {
+                std::string next = argv[i + 1];
+                if (!next.empty() && next[0] != '-') {
+                    try {
+                        int val = std::stoi(next);
+                        searchOpts.contextLines = val;
+                        searchOpts.beforeLines = val;
+                        searchOpts.afterLines = val;
+                        ++i;
+                        continue;
+                    } catch (...) {
+                        // Not a number, leave as default
+                    }
+                }
+            }
+            searchOpts.contextLines = 2;
+            searchOpts.beforeLines = 2;
+            searchOpts.afterLines = 2;
+            continue;
+        }
+        
+        // Before
+        if (argLower == "--before") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --before requires a number." << std::endl;
+                return 1;
+            }
+            try {
+                searchOpts.beforeLines = std::stoi(argv[++i]);
+            } catch (...) {
+                std::cerr << "Error: --before requires a valid number." << std::endl;
+                return 1;
+            }
+            continue;
+        }
+        if (argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'b') {
             try {
                 searchOpts.beforeLines = std::stoi(arg.substr(2));
-                searchOpts.searchActive = true;
-            } catch (...) {}
+            } catch (...) {
+                std::cerr << "Error: -b requires a valid number." << std::endl;
+                return 1;
+            }
             continue;
         }
         
-        // Parse -a# (lines after)
-        if (isOption && argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'a') {
+        // After
+        if (argLower == "--after") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --after requires a number." << std::endl;
+                return 1;
+            }
+            try {
+                searchOpts.afterLines = std::stoi(argv[++i]);
+            } catch (...) {
+                std::cerr << "Error: --after requires a valid number." << std::endl;
+                return 1;
+            }
+            continue;
+        }
+        if (argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'a') {
             try {
                 searchOpts.afterLines = std::stoi(arg.substr(2));
-                searchOpts.searchActive = true;
-            } catch (...) {}
+            } catch (...) {
+                std::cerr << "Error: -a requires a valid number." << std::endl;
+                return 1;
+            }
             continue;
         }
         
-        // Parse -d# or --depth# (max directory depth)
-        if ((isOption && argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'd') ||
-            (argLower.length() >= 7 && argLower.substr(0, 7) == "--depth")) {
+        // Scope
+        if (argLower == "--scope") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --scope requires function|class|block." << std::endl;
+                return 1;
+            }
+            std::string scopeVal = toLower(argv[++i]);
+            if (scopeVal == "function") {
+                searchOpts.wholeFunction = true;
+            } else if (scopeVal == "block") {
+                if (searchOpts.blockLevels == 0) searchOpts.blockLevels = 1;
+            } else if (scopeVal == "class") {
+                // Accepted but not yet wired to specific class extraction
+            } else {
+                std::cerr << "Error: --scope requires function|class|block." << std::endl;
+                return 1;
+            }
+            continue;
+        }
+        
+        // Block levels
+        if (argLower == "--block-levels") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --block-levels requires a number." << std::endl;
+                return 1;
+            }
             try {
-                size_t startPos = (argLower[1] == 'd') ? 2 : 7;
-                maxDepth = std::stoi(arg.substr(startPos));
-            } catch (...) {}
+                searchOpts.blockLevels = std::stoi(argv[++i]);
+            } catch (...) {
+                std::cerr << "Error: --block-levels requires a valid number." << std::endl;
+                return 1;
+            }
             continue;
         }
         
-        // Parse block# (block levels)
-        if (argLower.length() >= 5 && argLower.substr(0, 5) == "block") {
+        // Kind
+        if (argLower == "--kind") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --kind requires auto|function|variable|class|text." << std::endl;
+                return 1;
+            }
+            searchOpts.kind = argv[++i];
+            continue;
+        }
+        
+        // Role
+        if (argLower == "--role") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --role requires all|definition|assignment|read." << std::endl;
+                return 1;
+            }
+            searchOpts.role = argv[++i];
+            continue;
+        }
+        
+        // Depth
+        if (argLower == "--depth") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: --depth requires a number." << std::endl;
+                return 1;
+            }
             try {
-                searchOpts.blockLevels = std::stoi(arg.substr(5));
-                searchOpts.searchActive = true;
-            } catch (...) {}
+                maxDepth = std::stoi(argv[++i]);
+            } catch (...) {
+                std::cerr << "Error: --depth requires a valid number." << std::endl;
+                return 1;
+            }
+            continue;
+        }
+        if (argLower.length() >= 2 && argLower[0] == '-' && argLower[1] == 'd') {
+            try {
+                maxDepth = std::stoi(arg.substr(2));
+            } catch (...) {
+                std::cerr << "Error: -d requires a valid number." << std::endl;
+                return 1;
+            }
             continue;
         }
         
-        // Parse function keyword
-        if (argLower == "function") {
-            searchOpts.wholeFunction = true;
-            searchOpts.searchActive = true;
+        // Boolean flags
+        if (argLower == "--files") {
+            searchOpts.filesOnly = true;
             continue;
         }
-        
-        // Parse agent mode (clean output for AI agents)
-        if (argLower == "--agent" || argLower == "/agent" || argLower == "-agent") {
+        if (argLower == "--glob") {
+            searchOpts.globMode = true;
+            continue;
+        }
+        if (argLower == "--case-sensitive" || argLower == "-i") {
+            searchOpts.caseSensitive = true;
+            continue;
+        }
+        if (argLower == "--no-lines") {
+            searchOpts.showLineNumbers = false;
+            continue;
+        }
+        if (argLower == "--no-marker") {
+            searchOpts.showMatchMarker = false;
+            continue;
+        }
+        if (argLower == "--no-comments") {
+            searchOpts.includeComments = false;
+            continue;
+        }
+        if (argLower == "--agent") {
             searchOpts.agentMode = true;
             searchOpts.showLineNumbers = false;
             searchOpts.showMatchMarker = false;
             continue;
         }
         
-        // Parse --no-lines (hide line numbers)
-        if (argLower == "--no-lines" || argLower == "/no-lines" || argLower == "-no-lines") {
-            searchOpts.showLineNumbers = false;
-            continue;
+        // Reject old ambiguous forms
+        if (argLower.length() >= 5 && argLower.substr(0, 5) == "block" && argLower != "block") {
+            std::cerr << "Error: '" << arg << "' is not a valid argument. Use --scope block --block-levels N." << std::endl;
+            return 1;
+        }
+        if (argLower == "function") {
+            std::cerr << "Error: 'function' is not a valid bare argument. Use --scope function." << std::endl;
+            return 1;
+        }
+        if (argLower == "/tree" || argLower == "-tree") {
+            std::cerr << "Error: '" << arg << "' is not valid. Use --tree." << std::endl;
+            return 1;
+        }
+        if (argLower == "/summary" || argLower == "-summary") {
+            std::cerr << "Error: '" << arg << "' is not valid. Use --summary." << std::endl;
+            return 1;
         }
         
-        // Parse --no-marker (hide >>> marker)
-        if (argLower == "--no-marker" || argLower == "/no-marker" || argLower == "-no-marker") {
-            searchOpts.showMatchMarker = false;
-            continue;
-        }
-        
-        // Parse --no-comments (disable smart comment inclusion)
-        if (argLower == "--no-comments" || argLower == "/no-comments" || argLower == "-no-comments") {
-            searchOpts.includeComments = false;
-            continue;
-        }
-        
-        // Parse --case-sensitive (enable case sensitive search)
-        if (argLower == "--case-sensitive" || argLower == "/case-sensitive" || argLower == "-case-sensitive" ||
-            argLower == "-i") {
-            searchOpts.caseSensitive = true;
-            continue;
-        }
-        
-        // Parse --glob (use glob patterns instead of regex)
-        if (argLower == "--glob" || argLower == "/glob" || argLower == "-glob") {
-            searchOpts.globMode = true;
-            continue;
-        }
-        
-        if (isOption && (argLower == "/tree" || argLower == "-tree" || argLower == "--tree")) {
-            showTree = true;
-        } else if (isOption && (argLower == "/summary" || argLower == "-summary" || argLower == "--summary")) {
-            showSummary = true;
-        } else if (isOption && (argLower == "/help" || argLower == "-help" || argLower == "--help" || argLower == "/?" || argLower == "/h" || argLower == "-h")) {
-            printUsage(argv[0]);
-            return 0;
-        } else if (!patternSet && !isOption) {
-            // First non-option argument could be pattern or directory
-            // Check if it's a directory
-            if (fs::exists(arg) && fs::is_directory(arg)) {
-                if (!dirSet) {
-                    searchDir = arg;
-                    dirSet = true;
-                }
-            } else {
-                // It's likely a pattern
-                searchOpts.pattern = arg;
-                searchOpts.searchActive = true;
-                patternSet = true;
-            }
-        } else if (!dirSet) {
-            // Second non-option argument is directory
-            searchDir = arg;
-            dirSet = true;
+        // Positional arguments
+        if (!arg.empty() && arg[0] != '-') {
+            positionals.push_back(arg);
+        } else {
+            std::cerr << "Error: Unknown option '" << arg << "'." << std::endl;
+            return 1;
         }
     }
     
+    // Determine mode and validate arguments
+    if (mode == Mode::Locate) {
+        if (positionals.empty()) {
+            if (argc > 1) {
+                // Flags provided but no term
+                std::cerr << "Error: No search term specified." << std::endl;
+                return 1;
+            }
+            // No arguments: default to count mode (preserves old bare `loc` behavior)
+            mode = Mode::Count;
+        } else {
+            searchOpts.pattern = positionals[0];
+            searchOpts.searchActive = true;
+            
+            if (positionals.size() >= 2) {
+                if (hasExplicitPath) {
+                    std::cerr << "Error: Cannot specify both a positional path and --path." << std::endl;
+                    return 1;
+                }
+                searchDir = positionals[1];
+            } else if (hasExplicitPath) {
+                searchDir = explicitPath;
+            }
+            
+            if (positionals.size() > 2) {
+                std::cerr << "Error: Too many positional arguments for locate mode." << std::endl;
+                return 1;
+            }
+        }
+    }
+    
+    if (mode == Mode::Count) {
+        if (!positionals.empty()) {
+            searchDir = positionals[0];
+            if (positionals.size() > 1) {
+                std::cerr << "Error: Too many positional arguments for count mode." << std::endl;
+                return 1;
+            }
+        }
+    }
+    
+    // Validate path
     if (!fs::exists(searchDir) || !fs::is_directory(searchDir)) {
         std::cerr << "Error: '" << searchDir << "' is not a valid directory." << std::endl;
         return 1;
@@ -1804,25 +2155,18 @@ int main(int argc, char* argv[]) {
     // Dispatch files to workers
     size_t filesDispatched = 0;
     try {
-        // Helper to calculate relative depth (depth 0 = files in searchDir itself)
         auto getDepth = [&](const fs::path& p) -> int {
             auto rel = fs::relative(p, searchDir);
             int depth = 0;
             for (const auto& part : rel) {
-                // Skip . and .., but count all other path components
-                // The filename itself counts as one level
                 if (part != "." && part != "..") {
                     depth++;
                 }
             }
-            // Files directly in searchDir have rel="filename", depth=1
-            // But we want depth 0 to mean "files in searchDir only"
-            // So we subtract 1
             return depth - 1;
         };
         
         for (const auto& entry : fs::recursive_directory_iterator(searchDir)) {
-            // Check depth limit
             if (maxDepth >= 0) {
                 int currentDepth = getDepth(entry.path());
                 if (currentDepth > maxDepth) {
@@ -1863,7 +2207,6 @@ int main(int argc, char* argv[]) {
     if (searchOpts.searchActive) {
         printSearchResults();
     } else {
-        // Build directory tree for tree view
         if (showTree) {
             DirectoryNode root;
             root.path = searchDir;
@@ -1876,12 +2219,10 @@ int main(int argc, char* argv[]) {
             printTree(root);
         }
         
-        // Show summary if requested
         if (showSummary) {
             printSummary(searchDir);
         }
         
-        // Show standard report if neither tree nor summary
         if (!showTree && !showSummary) {
             printStandardReport();
         }

@@ -437,7 +437,7 @@ bool TestSerializeEmpty() {
     loc::StringPool pool2(arena2);
     loc::SymbolIndex index2(arena2);
 
-    if (!loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2)) return false;
+    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2) != loc::LoadStatus::kOk) return false;
 
     if (!index2.IsFinalized()) return false;
     if (index2.SymbolCount() != 0) return false;
@@ -476,7 +476,7 @@ bool TestSerializeSimple() {
     loc::StringPool pool2(arena2);
     loc::SymbolIndex index2(arena2);
 
-    if (!loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2)) return false;
+    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2) != loc::LoadStatus::kOk) return false;
 
     if (!index2.IsFinalized()) return false;
     if (index2.SymbolCount() != 5) return false;
@@ -518,7 +518,7 @@ bool TestSerializeManySymbols() {
     loc::StringPool pool2(arena2);
     loc::SymbolIndex index2(arena2);
 
-    if (!loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2)) return false;
+    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2) != loc::LoadStatus::kOk) return false;
 
     if (index2.SymbolCount() != 1000) return false;
 
@@ -578,7 +578,7 @@ bool TestSerializeChecksumValid() {
     loc::SymbolIndex index2(arena2);
 
     // Corrupted file should fail to read
-    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2)) return false;
+    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2) == loc::LoadStatus::kOk) return false;
 
     fs::remove_all(dir);
     return true;
@@ -607,7 +607,7 @@ bool TestSerializeBadMagic() {
     loc::StringPool pool2(arena2);
     loc::SymbolIndex index2(arena2);
 
-    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2)) return false;
+    if (loc::IndexSerializer::ReadIndex(file.string(), arena2, index2, pool2) == loc::LoadStatus::kOk) return false;
 
     fs::remove_all(dir);
     return true;

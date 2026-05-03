@@ -9,6 +9,19 @@
 
 namespace loc {
 
+enum class LoadStatus {
+  kOk = 0,
+  kFileNotFound,
+  kReadError,
+  kBadMagic,
+  kVersionMismatch,
+  kOversizedCount,
+  kTruncatedData,
+  kChecksumMismatch,
+  kAllocationFailure,
+  kRebuildFailure,
+};
+
 class IndexSerializer {
  public:
   struct IndexHeader {
@@ -29,8 +42,8 @@ class IndexSerializer {
   static bool WriteIndex(const std::string& path, const SymbolIndex& index,
                          const StringPool& pool);
 
-  static bool ReadIndex(const std::string& path, ArenaAllocator& arena,
-                        SymbolIndex& index, StringPool& pool);
+  static LoadStatus ReadIndex(const std::string& path, ArenaAllocator& arena,
+                              SymbolIndex& index, StringPool& pool);
 };
 
 }  // namespace loc

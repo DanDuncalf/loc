@@ -40,18 +40,17 @@ NCD is already complete, so LOC should follow NCD's style rather than requiring 
 
 ## Usage
 
-### Planned Agent Codebase Access
+### Agent Codebase Access (Planned)
 ```
-loc index <root>
-loc service start <root> --watch
-loc --agent:query ApplyPatch --kind symbol --json --limit 20
-loc --agent:query "TODO|FIXME" --kind text --json --limit 20
-loc --agent:ls src --depth 2 --pattern "*.cpp" --json
-loc --agent:tree src --depth 3 --json
-loc --agent:outline src/app.cpp --json
-loc --agent:read src/app.cpp --lines 80:140 --max-tokens 1200 --json
-loc --agent:scope scope:17:80:124 --max-tokens 1200 --json
-loc --agent:check . --index-age --stats --service-status --json
+loc --agent:index --root .
+loc --agent:query --term ApplyPatch --root . --kind symbol --json --limit 20
+loc --agent:query --term "TODO|FIXME" --root . --kind text --json --limit 20
+loc --agent:ls --root . --path src --depth 2 --pattern "*.cpp" --json
+loc --agent:tree --root . --path src --depth 3 --json
+loc --agent:outline --root . --file src/app.cpp --json
+loc --agent:read --root . --file src/app.cpp --lines 80:140 --max-tokens 1200 --json
+loc --agent:scope --root . --scope-id scope:17:80:124 --max-tokens 1200 --json
+loc --agent:check --root . --index-age --stats --service-status --json
 ```
 
 Agent workflow:
@@ -60,73 +59,98 @@ Agent workflow:
 2. Use returned `scope_id`, line ranges, or paths to request only the needed live content.
 3. Let LOC enforce token/byte limits, truncation metadata, and content hash reporting.
 
-### Basic LOC Counting
+### Human Locate Mode
 ```
-loc [directory] [options]
-```
-
-### Code Search Mode
-```
-loc <pattern> [directory] [search-options]
+loc <term> [path] [options]
+loc <term> --path <path> [options]
 ```
 
-### General Options
+The first positional argument is the search term (regex by default).
+An optional second positional argument is the search root directory.
+Use `--path` for an explicit search root when the path looks like a term.
+
+### Human Count and Report Mode
+```
+loc --count [path] [count-options]
+loc --summary [path] [count-options]
+loc --tree [path] [count-options]
+loc --count [path] --summary --tree
+```
+
+`--count`, `--summary`, and `--tree` explicitly request line counting.
+`--summary` implies count mode and prints the extension summary.
+`--tree` implies count mode and prints the directory tree.
+
+### Human Locate Options
 
 | Option | Description |
 |--------|-------------|
-| `/tree` | Show directory tree with file type breakdown |
-| `/summary` | Show summary statistics grouped by file extension |
-| `/help` | Show help message |
-| `-d#` | Max directory depth (`-d0` = current only, `-d1` = 1 level deep) |
-| `--depth#` | Same as `-d#` (e.g., `--depth2`) |
-
-### Search Options
-
-| Option | Description |
-|--------|-------------|
-| `-b#` | Show # lines before each match |
-| `-a#` | Show # lines after each match |
-| `block#` | Show surrounding # brace/paren blocks |
-| `function` | Show entire function containing match |
+| `--path <path>` | Explicit search root (default: current directory) |
+| `--files` | Print each matching file once (no matching lines) |
+| `--context [N]` | Show N lines before and after each match (default: 2) |
+| `--before N`, `-bN` | Show N lines before each match |
+| `--after N`, `-aN` | Show N lines after each match |
+| `--scope function\|class\|block` | Show whole containing scope |
+| `--block-levels N` | Brace/paren levels for block scope |
+| `--kind auto\|function\|variable\|class\|text` | Kind filtering |
+| `--role all\|definition\|assignment\|read` | Role filtering |
 | `--glob` | Use glob patterns (`*` and `?`) instead of regex |
 | `--case-sensitive` | Enable case-sensitive search (default: case-insensitive) |
+| `--no-lines` | Hide line numbers |
+| `--no-marker` | Hide `>>>` match marker |
+| `--no-comments` | Disable smart comment inclusion |
+
+### Count / Report Options
+
+| Option | Description |
+|--------|-------------|
+| `--depth N`, `-dN` | Max directory depth |
 
 ### Examples
 
-#### Basic Usage
+#### Locate Mode Examples
 ```bash
-loc                          # Count LOC in current directory
-loc /tree                    # Show directory tree view
-loc /summary                 # Show file type summary
-loc src /tree                # Analyze 'src' directory with tree view
-loc . /tree /summary         # Show both tree and summary
-loc . -d0 /summary           # Current directory only (no subdirectories)
-loc . --depth2 /summary      # Max 2 levels deep
+# Locate a symbol in current directory
+loc ApplyPatch
+
+# Locate in a specific directory
+loc ApplyPatch src
+
+# Regex search
+loc "TODO|FIXME" src
+
+# Glob pattern search
+loc "Get*Data" --glob
+
+# Show context lines
+loc foo --context 3
+
+# List matching files only
+loc foo --files
+
+# Kind filtering
+loc Foo --kind function
+
+# Role filtering (show only definitions)
+loc Foo --role definition
 ```
 
-#### Search Mode
+#### Count / Report Examples
 ```bash
-# Search for function definitions with context
-loc "void foo()" -b3 -a5
+# Count lines in current directory
+loc --count
 
-# Search for class definitions with function context
-loc "class.*Widget" . function
+# Count lines in a specific directory
+loc --count src
 
-# Search for if blocks containing "error"
-loc "if.*error" . block1
+# Summary by file type
+loc --summary src
 
-# Glob patterns (simpler than regex)
-loc "Get*Data" . --glob          # Matches GetUserData, GetOrderData, etc.
-loc "test_?.cpp" . --glob        # Matches test_1.cpp, test_a.cpp, etc.
+# Directory tree report
+loc --tree .
 
-# Case-sensitive search
-loc "MyClass" . --case-sensitive
-
-# Search for specific function and show surrounding context
-loc "GetUserData" src -b5 -a10
-
-# Search with regex patterns
-loc "std::.*vector" . function
+# Combined reports
+loc --count . --summary --tree
 ```
 
 ## Supported Languages
@@ -200,28 +224,34 @@ The tool includes a powerful search mode that allows you to find patterns across
 
 ### Context Options
 
-- **`-b#`** - Show # lines before each match (e.g., `-b5` for 5 lines before)
-- **`-a#`** - Show # lines after each match (e.g., `-a8` for 8 lines after)
-- **`block#`** - Extract surrounding brace/parentheses blocks (e.g., `block1` for nearest block)
-- **`function`** - Show the entire function containing the match
+- **`--before N` / `-bN`** - Show N lines before each match
+- **`--after N` / `-aN`** - Show N lines after each match
+- **`--context N`** - Show N lines before and after each match (shorthand for `-bN -aN`)
+- **`--scope function`** - Show the entire function containing the match
+- **`--scope block` / `--block-levels N`** - Extract surrounding brace/parentheses blocks
+- **`--kind auto|function|variable|class|text`** - Filter by kind of match
+- **`--role all|definition|assignment|read`** - Filter by role
 
 ### Search Examples
 
 ```bash
-# Find all function definitions named "foo" with 3 lines before, 5 after
-loc "void foo()" -b3 -a5
+# Find all occurrences with 3 lines before, 5 after
+loc "void foo" -b3 -a5
 
-# Find class definitions and show the entire class
-loc "class.*Widget" . function
+# Show entire function containing the match
+loc "class.*Widget" --scope function
 
-# Find error handling blocks
-loc "if.*error" . block1
+# Show surrounding block
+loc error --scope block --block-levels 1
 
-# Find all usages of a specific function
-loc "GetUserData" src -b2 -a2
+# Show 2 lines of context each side
+loc "GetUserData" --context 2
 
-# Search with regex in standard library includes
-loc "std::.*vector" . function
+# Filter to only definitions
+loc MyClass --role definition
+
+# Filter to only function-like matches
+loc Foo --kind function
 ```
 
 ### Search Output
@@ -263,7 +293,7 @@ Average lines/file:  82.0
 ========================================
 ```
 
-### Summary Report (`/summary`)
+### Summary Report (`--summary`)
 ```
 ========================================
 Summary by File Type
@@ -279,7 +309,7 @@ TOTAL           152    12,456  100.0%     9,832     1,234   1,390       456
 ================================================================================
 ```
 
-### Tree View (`/tree`)
+### Tree View (`--tree`)
 ```
 ========================================
 Directory Tree (Extension: Files, Lines)

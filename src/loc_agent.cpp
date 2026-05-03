@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -69,6 +70,97 @@ VerificationPolicy ParseVerificationPolicy(const std::string& s) {
   if (s == "stat") return VerificationPolicy::stat;
   if (s == "file") return VerificationPolicy::file;
   return VerificationPolicy::none;
+}
+
+bool SymbolKindMatches(uint32_t kind_mask, const std::string& kind) {
+  if (kind == "auto" || kind.empty()) return true;
+  if (kind == "function") return (kind_mask & kKindFunction) != 0;
+  if (kind == "variable") return (kind_mask & kKindVariable) != 0;
+  if (kind == "class")    return (kind_mask & kKindClass) != 0;
+  if (kind == "text")     return true; // text is handled separately
+  return true; // unknown kind -> no filter
+}
+
+std::string SymbolKindMaskToJsonArray(uint32_t kind_mask) {
+  std::string arr = "[";
+  bool first = true;
+  auto add = [&arr, &first](const char* name) {
+    if (!first) arr += ",";
+    first = false;
+    arr += "\"";
+    arr += name;
+    arr += "\"";
+  };
+  if (kind_mask & kKindFunction) add("function");
+  if (kind_mask & kKindVariable) add("variable");
+  if (kind_mask & kKindClass)    add("class");
+  if (kind_mask & kKindOther)    add("other");
+  arr += "]";
+  return arr;
+}
+
+// Get file extension from a path string
+std::string GetExtension(const std::string& path) {
+  auto pos = path.rfind('.');
+  if (pos == std::string::npos) return "";
+  std::string ext = path.substr(pos);
+  // Lowercase the extension for matching
+  for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return ext;
+}
+
+// Heuristic role classification for a line of code
+// Returns: "definition", "assignment", or "read"
+std::string ClassifyLineRole(const std::string& line, const std::string& ext) {
+  // Definition patterns
+  // C-like: function defs, class/struct/enum declarations
+  static std::regex cDefPattern(R"re(^\s*(?:static\s+|virtual\s+|inline\s+|explicit\s+|friend\s+)*(?:\w+[\s*&:<>~]+)+\w+\s*\([^)]*\)\s*(?:const\s*|override\s*|final\s*|noexcept\s*)*\s*(?:\{|;))re", std::regex::ECMAScript);
+  static std::regex typeDefPattern(R"re(^\s*(?:template\s*<[^>]*>\s*)?(?:class|struct|enum|interface|namespace)\s+\w+)re", std::regex::ECMAScript);
+  static std::regex usingPattern(R"(^\s*(?:using|typedef)\s+)", std::regex::ECMAScript);
+  
+  if (std::regex_search(line, cDefPattern) ||
+      std::regex_search(line, typeDefPattern) ||
+      std::regex_search(line, usingPattern)) {
+    return "definition";
+  }
+  
+  // Language-specific definitions
+  if (ext == ".py" || ext == ".pyw") {
+    static std::regex pyDef(R"(^\s*def\s+\w+|^\s*class\s+\w+|^\s*@\w+)", std::regex::ECMAScript);
+    if (std::regex_search(line, pyDef)) return "definition";
+  }
+  if (ext == ".js" || ext == ".jsx" || ext == ".ts" || ext == ".tsx") {
+    static std::regex jsDef(R"re(^\s*(?:function\s+\w+|class\s+\w+|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=))re", std::regex::ECMAScript);
+    if (std::regex_search(line, jsDef)) return "definition";
+  }
+  if (ext == ".go") {
+    static std::regex goDef(R"re(^\s*func\s+\w+|^\s*type\s+\w+\s+(?:struct|interface)|^\s*var\s+\w+\s*=|^\s*const\s+\w+\s*=)re", std::regex::ECMAScript);
+    if (std::regex_search(line, goDef)) return "definition";
+  }
+  if (ext == ".rs") {
+    static std::regex rsDef(R"re(^\s*(?:pub\s+)?(?:fn\s+\w+|struct\s+\w+|enum\s+\w+|trait\s+\w+|type\s+\w+|let\s+(?:mut\s+)?\w+\s*=))re", std::regex::ECMAScript);
+    if (std::regex_search(line, rsDef)) return "definition";
+  }
+  if (ext == ".rb") {
+    static std::regex rbDef(R"(^\s*def\s+\w+|^\s*class\s+\w+|^\s*module\s+\w+)", std::regex::ECMAScript);
+    if (std::regex_search(line, rbDef)) return "definition";
+  }
+  if (ext == ".php") {
+    static std::regex phpDef(R"(\bfunction\s+\w+|\bclass\s+\w+|\$\w+\s*=)", std::regex::ECMAScript);
+    if (std::regex_search(line, phpDef)) return "definition";
+  }
+  if (ext == ".swift") {
+    static std::regex swiftDef(R"re(^\s*(?:func\s+\w+|class\s+\w+|struct\s+\w+|enum\s+\w+|let\s+\w+\s*=|var\s+\w+\s*=))re", std::regex::ECMAScript);
+    if (std::regex_search(line, swiftDef)) return "definition";
+  }
+  
+  // Assignment patterns: line has assignment operators but not ==
+  if (line.find('=') != std::string::npos && line.find("==") == std::string::npos) {
+    static std::regex assignOp(R"re([^=!<>]=[^=]|[\+\-*/%&|^]=|<<=|>>=|:=)re", std::regex::ECMAScript);
+    if (std::regex_search(line, assignOp)) return "assignment";
+  }
+  
+  return "read";
 }
 
 uint64_t ComputeFnv1aHash(const std::string& content) {
@@ -463,11 +555,107 @@ bool GlobMatch(const std::string& pattern, const std::string& text) {
 }
 
 // -------------------------------------------------------------------
+// Path and security helpers
+// -------------------------------------------------------------------
+
+std::string NormalizePathForComparison(const std::string& path) {
+  try {
+    return fs::path(path).lexically_normal().generic_string();
+  } catch (...) {
+    return path;
+  }
+}
+
+bool ValidatePathContained(const std::string& root, const std::string& user_path) {
+  try {
+    fs::path root_abs = fs::absolute(root);
+    fs::path target_abs = fs::absolute(user_path);
+    fs::path rel = fs::relative(target_abs, root_abs);
+    std::string rel_str = rel.generic_string();
+    if (!rel_str.empty() && rel_str[0] == '.') {
+      return false;
+    }
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+bool ReadFileToStringWithCap(const std::string& path, std::string& out,
+                             size_t max_bytes) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return false;
+  file.seekg(0, std::ios::end);
+  auto size_raw = file.tellg();
+  if (size_raw < 0) return false;
+  size_t size = static_cast<size_t>(size_raw);
+  if (size > max_bytes) return false;
+  file.seekg(0, std::ios::beg);
+  out.resize(size);
+  if (size > 0) {
+    file.read(out.data(), static_cast<std::streamsize>(size));
+    if (!file && !file.eof()) return false;
+    out.resize(static_cast<size_t>(file.gcount()));
+  }
+  return true;
+}
+
+std::string GenerateRequestId() {
+  static std::mt19937 rng(static_cast<uint32_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::uniform_int_distribution<int> dist(0, 15);
+  std::string id;
+  id.reserve(16);
+  for (int i = 0; i < 16; ++i) {
+    id.push_back("0123456789abcdef"[dist(rng)]);
+  }
+  return id;
+}
+
+bool ShouldSkipDirectoryName(const std::string& name) {
+  if (name.empty()) return false;
+  if (name[0] == '.') return true;
+  if (name == "node_modules" || name == "build" || name == "__pycache__" ||
+      name == ".vs" || name == "out" || name == "dist" || name == "vendor") {
+    return true;
+  }
+  return false;
+}
+
+bool ShouldSkipFileName(const std::string& name) {
+  if (name.empty()) return true;
+  if (name[0] == '.') return true;
+  size_t dot = name.rfind('.');
+  if (dot == std::string::npos) return true;
+  std::string ext = name.substr(dot);
+  std::transform(ext.begin(), ext.end(), ext.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  static const std::vector<std::string> kKnownExts = {
+      ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh", ".hxx",
+      ".py", ".pyw", ".js", ".jsx", ".ts", ".tsx", ".mjs",
+      ".go", ".rs", ".java", ".kt", ".cs", ".rb",
+      ".sh", ".bash", ".zsh", ".ps1",
+      ".md", ".txt", ".json", ".xml", ".yaml", ".yml", ".toml",
+      ".html", ".htm", ".css", ".scss", ".less",
+      ".sql", ".proto", ".pb", ".lua", ".php",
+      ".swift", ".m", ".mm", ".r", ".gradle", ".groovy",
+      ".ini", ".cfg", ".conf", ".properties", ".cmake", ".bat",
+  };
+  for (const auto& known : kKnownExts) {
+    if (ext == known) return false;
+  }
+  return true;
+}
+
+// -------------------------------------------------------------------
 // Command implementations
 // -------------------------------------------------------------------
 
 int RunQuery(const AgentRequest& request) {
-  if (request.args.empty()) {
+  std::string term;
+  if (!request.terms.empty()) {
+    term = request.terms[0];
+  } else {
     if (request.json) {
       WriteErrorJson(std::cout, "invalid_symbol_request",
                      "No symbol provided.");
@@ -477,8 +665,7 @@ int RunQuery(const AgentRequest& request) {
     return 1;
   }
 
-  std::string root = request.root.has_value() ? request.root.value()
-                   : (request.args.size() > 1 ? request.args[1] : ".");
+  std::string root = request.root.value_or(".");
   try {
     root = fs::absolute(root).string();
   } catch (...) {
@@ -520,7 +707,8 @@ int RunQuery(const AgentRequest& request) {
   ArenaAllocator arena;
   StringPool pool(arena);
   SymbolIndex index(arena);
-  if (!IndexSerializer::ReadIndex(index_path, arena, index, pool)) {
+  if (IndexSerializer::ReadIndex(index_path, arena, index, pool) !=
+      LoadStatus::kOk) {
     if (request.json) {
       WriteErrorJson(std::cout, "index_not_ready", "Index is not ready.");
     } else {
@@ -534,7 +722,64 @@ int RunQuery(const AgentRequest& request) {
   std::string files_path = (fs::path(loc_dir) / kFilesFileName).string();
   bool have_files_table = LoadFilesTable(files_path, file_entries, file_strings);
 
-  std::string term = request.args[0];
+  // Load and validate manifest
+  std::string manifest_path = (fs::path(loc_dir) / kManifestFileName).string();
+  ParsedManifest pm;
+  bool have_manifest = false;
+  if (fs::exists(manifest_path)) {
+    std::string manifest_text;
+    if (ReadFileToString(manifest_path, manifest_text)) {
+      have_manifest = ParseManifestJson(manifest_text, pm);
+    }
+  }
+
+  bool index_ready = have_manifest && pm.index_state == "ready";
+  if (!index_ready) {
+    if (request.readiness_policy == ReadinessPolicy::require_ready) {
+      if (request.json) {
+        WriteErrorJson(std::cout, "index_not_ready",
+                       "Index is not in ready state.");
+      } else {
+        std::cout << "error: index_not_ready - Index is not in ready state.\n";
+      }
+      return 1;
+    }
+    if (request.readiness_policy == ReadinessPolicy::repair_if_needed) {
+      IndexBuilder::Options opts;
+      opts.root_path = root;
+      IndexBuilder builder(opts);
+      auto result = builder.BuildFull();
+      if (!result.success) {
+        if (request.json) {
+          WriteErrorJson(std::cout, "index_repair_failed",
+                         result.error_message.c_str());
+        } else {
+          std::cout << "error: index_repair_failed - " << result.error_message
+                    << "\n";
+        }
+        return 1;
+      }
+      if (fs::exists(manifest_path)) {
+        std::string manifest_text;
+        if (ReadFileToString(manifest_path, manifest_text)) {
+          have_manifest = ParseManifestJson(manifest_text, pm);
+        }
+      }
+      index_ready = have_manifest && pm.index_state == "ready";
+      if (!index_ready) {
+        if (request.json) {
+          WriteErrorJson(std::cout, "index_not_ready",
+                         "Index repair did not reach ready state.");
+        } else {
+          std::cout << "error: index_not_ready - Index repair did not reach "
+                       "ready state.\n";
+        }
+        return 1;
+      }
+    }
+  }
+
+  // term already resolved above
   bool case_sensitive =
       request.query_options.has_value() ? request.query_options->case_sensitive
                                         : false;
@@ -543,13 +788,42 @@ int RunQuery(const AgentRequest& request) {
           ? request.query_options->kind.value()
           : "auto";
 
+  std::string request_id = GenerateRequestId();
+  std::string content_source = (kind == "text") ? "live_scan" : "indexed";
+  std::string effective_index_state = index_ready ? "ready" : "partial";
+  if (kind == "text") effective_index_state = "live_scan";
+
+  bool files_only = request.files_only;
+
+  uint32_t cap_limit = request.limit.value_or(std::numeric_limits<uint32_t>::max());
+  uint32_t cap_max_files = cap_limit;
+  uint32_t cap_max_positions = std::numeric_limits<uint32_t>::max();
+  uint32_t cap_max_tokens = std::numeric_limits<uint32_t>::max();
+  uint32_t cap_max_bytes = std::numeric_limits<uint32_t>::max();
+  if (request.query_options.has_value()) {
+    const auto& qo = request.query_options.value();
+    if (qo.max_files_per_symbol.has_value()) cap_max_files = qo.max_files_per_symbol.value();
+    if (qo.max_positions_per_file.has_value()) cap_max_positions = qo.max_positions_per_file.value();
+    if (qo.max_tokens.has_value()) cap_max_tokens = qo.max_tokens.value();
+    if (qo.max_bytes.has_value()) cap_max_bytes = qo.max_bytes.value();
+  }
+
   if (request.json) {
-    WriteBeginJson(std::cout, "ready", root);
+    JsonWriter w;
+    w.BeginObject();
+    w.WriteKeyValue("type", "begin");
+    w.WriteKeyValue("request_id", request_id.c_str());
+    w.WriteKeyValue("index_state", effective_index_state.c_str());
+    w.WriteKeyValue("content_source", content_source.c_str());
+    w.WriteKeyValue("root", root.c_str());
+    w.EndObject();
+    std::cout << w.Str() << "\n";
   }
 
   uint32_t total_symbols = 0;
   uint32_t total_files = 0;
   uint32_t total_positions = 0;
+  bool truncated = false;
 
   if (kind == "text") {
     std::regex::flag_type flags = std::regex::ECMAScript;
@@ -570,8 +844,16 @@ int RunQuery(const AgentRequest& request) {
     struct TextMatch {
       std::string uri;
       std::vector<Position> positions;
+      std::vector<std::string> position_roles;  // role per position, role-filtered
     };
     std::vector<TextMatch> matches;
+
+    // Resolve role filter
+    std::string role_filter = "all";
+    if (request.query_options.has_value() &&
+        request.query_options->role.has_value()) {
+      role_filter = request.query_options->role.value();
+    }
 
     try {
       for (auto it = fs::recursive_directory_iterator(
@@ -605,6 +887,7 @@ int RunQuery(const AgentRequest& request) {
         uint32_t line_num = 1;
         bool any = false;
         std::vector<Position> positions;
+        std::vector<std::string> position_roles;
         while (offset <= content.size()) {
           size_t line_end = offset;
           while (line_end < content.size() && content[line_end] != '\n' &&
@@ -614,6 +897,17 @@ int RunQuery(const AgentRequest& request) {
           std::string line(content.data() + offset, line_end - offset);
           std::smatch m;
           if (std::regex_search(line, m, re)) {
+            // Apply role filter if active
+            if (role_filter != "all") {
+              std::string ext = GetExtension(p);
+              std::string line_role = ClassifyLineRole(line, ext);
+              if ((role_filter == "definition" && line_role != "definition") ||
+                  (role_filter == "assignment" && line_role != "assignment") ||
+                  (role_filter == "read" && line_role != "read")) {
+                goto skip_line;
+              }
+              position_roles.push_back(line_role);
+            }
             Position pos;
             pos.line = line_num;
             pos.character = static_cast<uint32_t>(m.position() + 1);
@@ -621,6 +915,7 @@ int RunQuery(const AgentRequest& request) {
             positions.push_back(pos);
             any = true;
           }
+        skip_line:
           if (line_end >= content.size()) break;
           if (content[line_end] == '\r') {
             ++line_end;
@@ -642,6 +937,7 @@ int RunQuery(const AgentRequest& request) {
           TextMatch tm;
           tm.uri = rel.generic_string();
           tm.positions = std::move(positions);
+          tm.position_roles = std::move(position_roles);
           matches.push_back(std::move(tm));
         }
       }
@@ -656,33 +952,71 @@ int RunQuery(const AgentRequest& request) {
       w.WriteKeyValue("type", "result");
       w.WriteKeyValue("symbol", term.c_str());
       w.WriteKeyValue("symbol_found", !matches.empty());
+      w.WriteKeyValue("truncated", false);
       w.BeginArray("files");
       for (const auto& tm : matches) {
+        if (total_files >= cap_max_files) {
+          truncated = true;
+          break;
+        }
         w.BeginObject();
         w.WriteKeyValue("uri", tm.uri.c_str());
-        w.WriteKeyValue("occurrence_count",
-                        static_cast<uint32_t>(tm.positions.size()));
-        w.BeginArray("positions");
-        for (const auto& pos : tm.positions) {
-          w.BeginObject();
-          w.WriteKeyValue("line", pos.line);
-          w.WriteKeyValue("character", pos.character);
-          w.WriteKeyValue("byte_offset", pos.byte_offset);
-          w.EndObject();
+        uint32_t occ = static_cast<uint32_t>(tm.positions.size());
+        if (occ > cap_max_positions) {
+          occ = cap_max_positions;
+          truncated = true;
         }
-        w.EndArray();
+        w.WriteKeyValue("occurrence_count", occ);
+        if (!files_only) {
+          w.BeginArray("positions");
+          for (size_t pi = 0; pi < occ; ++pi) {
+            w.BeginObject();
+            w.WriteKeyValue("line", tm.positions[pi].line);
+            w.WriteKeyValue("character", tm.positions[pi].character);
+            w.WriteKeyValue("byte_offset", tm.positions[pi].byte_offset);
+            if (pi < tm.position_roles.size() && !tm.position_roles[pi].empty()) {
+              w.WriteKeyValue("role", tm.position_roles[pi].c_str());
+              w.WriteKeyValue("role_confidence", "heuristic");
+            }
+            w.EndObject();
+          }
+          w.EndArray();
+        }
         w.EndObject();
         ++total_files;
-        total_positions += static_cast<uint32_t>(tm.positions.size());
+        total_positions += occ;
       }
       w.EndArray();
+      if (truncated) {
+        w.WriteKeyValue("truncated", true);
+      }
       w.EndObject();
       std::cout << w.Str() << "\n";
     } else {
       for (const auto& tm : matches) {
-        for (const auto& pos : tm.positions) {
-          std::cout << tm.uri << ":" << pos.line << ":" << term << "\n";
+        if (total_files >= cap_max_files) {
+          truncated = true;
+          break;
         }
+        if (files_only) {
+          uint32_t occ = static_cast<uint32_t>(tm.positions.size());
+          if (occ > cap_max_positions) {
+            occ = cap_max_positions;
+            truncated = true;
+          }
+          std::cout << tm.uri << ":" << occ << "\n";
+          total_positions += occ;
+        } else {
+          for (const auto& pos : tm.positions) {
+            if (total_positions >= cap_max_positions) {
+              truncated = true;
+              break;
+            }
+            std::cout << tm.uri << ":" << pos.line << ":" << term << "\n";
+            ++total_positions;
+          }
+        }
+        ++total_files;
       }
     }
   } else {
@@ -713,6 +1047,14 @@ int RunQuery(const AgentRequest& request) {
     }
 
     total_symbols = 1;
+    uint32_t sym_kind_mask = 0;
+    if (sym != 0) {
+      const SymbolEntry* sym_entry = index.GetSymbolEntry(sym);
+      if (sym_entry) sym_kind_mask = sym_entry->kind_mask;
+      if (!SymbolKindMatches(sym_kind_mask, kind)) {
+        sym = 0; // kind mismatch -> treat as not found
+      }
+    }
     if (sym != 0) {
       auto pr = index.GetPostings(sym);
       if (request.json) {
@@ -721,8 +1063,14 @@ int RunQuery(const AgentRequest& request) {
         w.WriteKeyValue("type", "result");
         w.WriteKeyValue("symbol", term.c_str());
         w.WriteKeyValue("symbol_found", true);
+        w.WriteRaw(("\"symbol_kind_mask\":" + SymbolKindMaskToJsonArray(sym_kind_mask)).c_str());
+        w.WriteKeyValue("truncated", false);
         w.BeginArray("files");
         for (size_t i = 0; i < pr.count; ++i) {
+          if (total_files >= cap_max_files) {
+            truncated = true;
+            break;
+          }
           const Posting& p = pr.data[i];
           std::string uri;
           if (have_files_table) {
@@ -733,27 +1081,41 @@ int RunQuery(const AgentRequest& request) {
           }
           auto pos_range =
               index.GetPositions(p.positions_begin, p.positions_count);
+          uint32_t occ = p.occurrence_count;
+          if (occ > cap_max_positions) {
+            occ = cap_max_positions;
+            truncated = true;
+          }
           w.BeginObject();
           w.WriteKeyValue("uri", uri.c_str());
-          w.WriteKeyValue("occurrence_count", p.occurrence_count);
-          w.BeginArray("positions");
-          for (size_t j = 0; j < pos_range.count; ++j) {
-            w.BeginObject();
-            w.WriteKeyValue("line", pos_range.data[j].line);
-            w.WriteKeyValue("character", pos_range.data[j].character);
-            w.WriteKeyValue("byte_offset", pos_range.data[j].byte_offset);
-            w.EndObject();
+          w.WriteKeyValue("occurrence_count", occ);
+          if (!files_only) {
+            w.BeginArray("positions");
+            for (size_t j = 0; j < occ; ++j) {
+              w.BeginObject();
+              w.WriteKeyValue("line", pos_range.data[j].line);
+              w.WriteKeyValue("character", pos_range.data[j].character);
+              w.WriteKeyValue("byte_offset", pos_range.data[j].byte_offset);
+              w.EndObject();
+            }
+            w.EndArray();
           }
-          w.EndArray();
           w.EndObject();
           ++total_files;
-          total_positions += p.occurrence_count;
+          total_positions += occ;
         }
         w.EndArray();
+        if (truncated) {
+          w.WriteKeyValue("truncated", true);
+        }
         w.EndObject();
         std::cout << w.Str() << "\n";
       } else {
         for (size_t i = 0; i < pr.count; ++i) {
+          if (total_files >= cap_max_files) {
+            truncated = true;
+            break;
+          }
           const Posting& p = pr.data[i];
           std::string uri;
           if (have_files_table) {
@@ -762,12 +1124,28 @@ int RunQuery(const AgentRequest& request) {
           if (uri.empty()) {
             uri = "file_id_" + std::to_string(p.file_id);
           }
-          auto pos_range =
-              index.GetPositions(p.positions_begin, p.positions_count);
-          for (size_t j = 0; j < pos_range.count; ++j) {
-            std::cout << uri << ":" << pos_range.data[j].line << ":" << term
-                      << "\n";
+          if (files_only) {
+            uint32_t occ = p.occurrence_count;
+            if (occ > cap_max_positions) {
+              occ = cap_max_positions;
+              truncated = true;
+            }
+            std::cout << uri << ":" << occ << "\n";
+            total_positions += occ;
+          } else {
+            auto pos_range =
+                index.GetPositions(p.positions_begin, p.positions_count);
+            for (size_t j = 0; j < pos_range.count; ++j) {
+              if (total_positions >= cap_max_positions) {
+                truncated = true;
+                break;
+              }
+              std::cout << uri << ":" << pos_range.data[j].line << ":" << term
+                        << "\n";
+              ++total_positions;
+            }
           }
+          ++total_files;
         }
       }
     } else {
@@ -794,18 +1172,36 @@ int RunQuery(const AgentRequest& request) {
 }
 
 int RunLs(const AgentRequest& request) {
+  std::string root = request.root.value_or(".");
+  try {
+    root = fs::absolute(root).string();
+  } catch (...) {
+    // keep as-is
+  }
+
   std::string path;
-  if (request.root.has_value()) {
-    path = request.args.empty() ? request.root.value()
-                                : (fs::path(request.root.value()) / request.args[0]).string();
+  if (request.path.has_value()) {
+    path = (fs::path(root) / request.path.value()).string();
   } else {
-    path = request.args.empty() ? "." : request.args[0];
+    path = root;
   }
   try {
     path = fs::absolute(path).string();
   } catch (...) {
     // keep as-is
   }
+
+  if (!ValidatePathContained(root, path)) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "path_not_allowed",
+                     "Path escapes project root.");
+    } else {
+      std::cout << "error: path_not_allowed - Path escapes project root.\n";
+    }
+    return 1;
+  }
+
+  std::string loc_dir = (fs::path(root) / ".LOC").string();
 
   bool json = request.json;
   uint32_t max_depth = request.depth.value_or(std::numeric_limits<uint32_t>::max());
@@ -830,9 +1226,16 @@ int RunLs(const AgentRequest& request) {
     if (flat || max_depth == 0) {
       for (const auto& entry : fs::directory_iterator(
                path, fs::directory_options::skip_permission_denied)) {
+        std::string fname = entry.path().filename().string();
+        if (entry.is_directory()) {
+          if (ShouldSkipDirectoryName(fname)) continue;
+          if (entry.path().string().find(loc_dir) != std::string::npos) continue;
+        } else {
+          if (ShouldSkipFileName(fname)) continue;
+        }
         if (dirs_only && !entry.is_directory()) continue;
         if (files_only && !entry.is_regular_file()) continue;
-        if (!GlobMatch(pattern, entry.path().filename().string())) continue;
+        if (!GlobMatch(pattern, fname)) continue;
         std::string p = entry.path().string();
         if (json) {
           JsonWriter w;
@@ -851,12 +1254,25 @@ int RunLs(const AgentRequest& request) {
                path, fs::directory_options::skip_permission_denied);
            it != fs::recursive_directory_iterator(); ++it) {
         uint32_t depth = static_cast<uint32_t>(it.depth());
-        if (depth >= max_depth && it->is_directory()) {
-          it.disable_recursion_pending();
+        std::string fname = it->path().filename().string();
+        if (it->is_directory()) {
+          if (ShouldSkipDirectoryName(fname)) {
+            it.disable_recursion_pending();
+            continue;
+          }
+          if (it->path().string().find(loc_dir) != std::string::npos) {
+            it.disable_recursion_pending();
+            continue;
+          }
+          if (depth >= max_depth) {
+            it.disable_recursion_pending();
+          }
+        } else {
+          if (ShouldSkipFileName(fname)) continue;
         }
         if (dirs_only && !it->is_directory()) continue;
         if (files_only && !it->is_regular_file()) continue;
-        if (!GlobMatch(pattern, it->path().filename().string())) continue;
+        if (!GlobMatch(pattern, fname)) continue;
         std::string p = it->path().string();
         if (json) {
           JsonWriter w;
@@ -887,35 +1303,63 @@ int RunLs(const AgentRequest& request) {
 }
 
 int RunRead(const AgentRequest& request) {
-  if (request.args.empty()) {
+  if (!request.file.has_value()) {
     if (request.json) {
       WriteErrorJson(std::cout, "invalid_read_request",
-                     "File not found or unreadable.");
+                     "File not specified. Use --file <path>.");
     } else {
-      std::cout << "error: invalid_read_request - File not found or unreadable.\n";
+      std::cout << "error: invalid_read_request - File not specified. Use --file <path>.\n";
     }
     return 1;
   }
 
-  std::string path = request.root.has_value()
-                       ? (fs::path(request.root.value()) / request.args[0]).string()
-                       : request.args[0];
-  std::string content;
-  if (!ReadFileToString(path, content)) {
+  std::string root = request.root.value_or(".");
+  try {
+    root = fs::absolute(root).string();
+  } catch (...) {
+    // keep as-is
+  }
+
+  std::string path = (fs::path(root) / request.file.value()).string();
+  try {
+    path = fs::absolute(path).string();
+  } catch (...) {
+    // keep as-is
+  }
+
+  if (!ValidatePathContained(root, path)) {
     if (request.json) {
-      WriteErrorJson(std::cout, "invalid_read_request",
-                     "File not found or unreadable.");
+      WriteErrorJson(std::cout, "path_not_allowed",
+                     "Path escapes project root.");
     } else {
-      std::cout << "error: invalid_read_request - File not found or unreadable.\n";
+      std::cout << "error: path_not_allowed - Path escapes project root.\n";
     }
     return 1;
   }
+
+  constexpr size_t kMaxReadBytes = 100ULL * 1024 * 1024;  // 100 MB
+  std::string content;
+  if (!ReadFileToStringWithCap(path, content, kMaxReadBytes)) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "invalid_read_request",
+                     "File not found, unreadable, or exceeds size cap.");
+    } else {
+      std::cout << "error: invalid_read_request - File not found, unreadable, "
+                   "or exceeds size cap.\n";
+    }
+    return 1;
+  }
+
+  uint64_t live_hash = ComputeFnv1aHash(content);
+  uint64_t file_size = static_cast<uint64_t>(content.size());
 
   std::string output;
   bool truncated = false;
   bool used_lines = false;
   uint32_t lines_start = 1;
   uint32_t lines_end = 0;
+  uint64_t bytes_start = 0;
+  uint64_t bytes_end = file_size;
 
   if (request.read_options.has_value()) {
     const auto& ro = request.read_options.value();
@@ -924,13 +1368,13 @@ int RunRead(const AgentRequest& request) {
       if (ro.lines_start.has_value()) lines_start = ro.lines_start.value();
       if (ro.lines_end.has_value()) lines_end = ro.lines_end.value();
     } else if (ro.bytes_start.has_value() || ro.bytes_end.has_value()) {
-      uint64_t start = ro.bytes_start.value_or(0);
-      uint64_t end = ro.bytes_end.value_or(content.size());
-      if (start > content.size()) start = content.size();
-      if (end > content.size()) end = content.size();
-      if (end < start) end = start;
-      output = content.substr(static_cast<size_t>(start),
-                              static_cast<size_t>(end - start));
+      bytes_start = ro.bytes_start.value_or(0);
+      bytes_end = ro.bytes_end.value_or(file_size);
+      if (bytes_start > file_size) bytes_start = file_size;
+      if (bytes_end > file_size) bytes_end = file_size;
+      if (bytes_end < bytes_start) bytes_end = bytes_start;
+      output = content.substr(static_cast<size_t>(bytes_start),
+                              static_cast<size_t>(bytes_end - bytes_start));
     }
   }
 
@@ -953,6 +1397,8 @@ int RunRead(const AgentRequest& request) {
       oss << lines[i - 1];
     }
     output = oss.str();
+    bytes_start = 0;
+    bytes_end = static_cast<uint64_t>(output.size());
   }
 
   // Apply max-tokens / max-bytes truncation
@@ -974,16 +1420,28 @@ int RunRead(const AgentRequest& request) {
     }
   }
 
-  uint64_t hash = ComputeFnv1aHash(output);
+  uint64_t slice_hash = ComputeFnv1aHash(output);
 
   if (request.json) {
     JsonWriter w;
     w.BeginObject();
     w.WriteKeyValue("type", "read");
     w.WriteKeyValue("uri", path.c_str());
+    w.WriteKeyValue("file_size", file_size);
+    w.WriteKeyValue("content_source", "live_read");
+    w.WriteKeyValue("live_hash", live_hash);
     WriteEscapedKeyValue(w, "content", output);
-    w.WriteKeyValue("hash", hash);
+    w.WriteKeyValue("hash", slice_hash);
     w.WriteKeyValue("truncated", truncated);
+    w.BeginObject("returned_range");
+    if (used_lines) {
+      w.WriteKeyValue("lines_start", lines_start);
+      w.WriteKeyValue("lines_end", lines_end);
+    } else {
+      w.WriteKeyValue("bytes_start", bytes_start);
+      w.WriteKeyValue("bytes_end", bytes_end);
+    }
+    w.EndObject();
     w.EndObject();
     std::cout << w.Str() << "\n";
   } else {
@@ -993,17 +1451,39 @@ int RunRead(const AgentRequest& request) {
 }
 
 int RunOutline(const AgentRequest& request) {
-  if (request.args.empty()) {
+  std::string root = request.root.value_or(".");
+  try {
+    root = fs::absolute(root).string();
+  } catch (...) {
+    // keep as-is
+  }
+
+  if (!request.file.has_value()) {
     if (request.json) {
       WriteErrorJson(std::cout, "invalid_read_request",
-                     "File not found or unreadable.");
+                     "File not specified. Use --file <path>.");
     } else {
-      std::cout << "error: invalid_read_request - File not found or unreadable.\n";
+      std::cout << "error: invalid_read_request - File not specified. Use --file <path>.\n";
     }
     return 1;
   }
 
-  std::string path = request.args[0];
+  std::string path = (fs::path(root) / request.file.value()).string();
+  try {
+    path = fs::absolute(path).string();
+  } catch (...) {
+    // keep as-is
+  }
+
+  if (!ValidatePathContained(root, path)) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "path_not_allowed",
+                     "Path escapes project root.");
+    } else {
+      std::cout << "error: path_not_allowed - Path escapes project root.\n";
+    }
+    return 1;
+  }
   std::string content;
   if (!ReadFileToString(path, content)) {
     if (request.json) {
@@ -1048,17 +1528,17 @@ int RunOutline(const AgentRequest& request) {
 }
 
 int RunScope(const AgentRequest& request) {
-  if (request.args.empty()) {
+  if (!request.scope_id.has_value()) {
     if (request.json) {
       WriteErrorJson(std::cout, "invalid_read_request",
-                     "Scope ID required.");
+                     "Scope ID required. Use --scope-id <id>.");
     } else {
-      std::cout << "error: invalid_read_request - Scope ID required.\n";
+      std::cout << "error: invalid_read_request - Scope ID required. Use --scope-id <id>.\n";
     }
     return 1;
   }
 
-  std::string scope_id = request.args[0];
+  std::string scope_id = request.scope_id.value();
   std::regex scope_re(R"(scope:(\d+):(\d+):(\d+))");
   std::smatch m;
   if (!std::regex_match(scope_id, m, scope_re)) {
@@ -1103,16 +1583,30 @@ int RunScope(const AgentRequest& request) {
     return 1;
   }
 
-  std::string content;
-  if (!ReadFileToString(file_path, content)) {
+  if (!ValidatePathContained(root, file_path)) {
     if (request.json) {
-      WriteErrorJson(std::cout, "invalid_read_request",
-                     "File not found or unreadable.");
+      WriteErrorJson(std::cout, "path_not_allowed",
+                     "Path escapes project root.");
     } else {
-      std::cout << "error: invalid_read_request - File not found or unreadable.\n";
+      std::cout << "error: path_not_allowed - Path escapes project root.\n";
     }
     return 1;
   }
+
+  constexpr size_t kMaxReadBytes = 100ULL * 1024 * 1024;
+  std::string content;
+  if (!ReadFileToStringWithCap(file_path, content, kMaxReadBytes)) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "invalid_read_request",
+                     "File not found, unreadable, or exceeds size cap.");
+    } else {
+      std::cout << "error: invalid_read_request - File not found, unreadable, "
+                   "or exceeds size cap.\n";
+    }
+    return 1;
+  }
+
+  uint64_t live_hash = ComputeFnv1aHash(content);
 
   std::vector<std::string> lines;
   std::istringstream iss(content);
@@ -1153,7 +1647,7 @@ int RunScope(const AgentRequest& request) {
     }
   }
 
-  uint64_t hash = ComputeFnv1aHash(output);
+  uint64_t slice_hash = ComputeFnv1aHash(output);
 
   if (request.json) {
     JsonWriter w;
@@ -1161,8 +1655,9 @@ int RunScope(const AgentRequest& request) {
     w.WriteKeyValue("type", "scope");
     w.WriteKeyValue("scope_id", scope_id.c_str());
     w.WriteKeyValue("uri", file_path.c_str());
+    w.WriteKeyValue("live_hash", live_hash);
     WriteEscapedKeyValue(w, "content", output);
-    w.WriteKeyValue("hash", hash);
+    w.WriteKeyValue("hash", slice_hash);
     w.WriteKeyValue("truncated", truncated);
     w.WriteKeyValue("lines_start", start_line);
     w.WriteKeyValue("lines_end", end_line);
@@ -1175,8 +1670,7 @@ int RunScope(const AgentRequest& request) {
 }
 
 int RunCheck(const AgentRequest& request) {
-  std::string path = request.root.has_value() ? request.root.value()
-                   : (request.args.empty() ? "." : request.args[0]);
+  std::string path = request.root.value_or(".");
   try {
     path = fs::absolute(path).string();
   } catch (...) {
@@ -1198,6 +1692,15 @@ int RunCheck(const AgentRequest& request) {
     }
   }
 
+  uint64_t index_age_seconds = 0;
+  if (parsed && pm.index_build_time_ns > 0) {
+    auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t diff = (now_ns - static_cast<int64_t>(pm.index_build_time_ns)) / 1000000000LL;
+    if (diff > 0) index_age_seconds = static_cast<uint64_t>(diff);
+  }
+  bool service_running = IsServiceRunning(path);
+
   if (request.json) {
     JsonWriter w;
     w.BeginObject();
@@ -1207,13 +1710,21 @@ int RunCheck(const AgentRequest& request) {
     w.WriteKeyValue("index_state", parsed ? pm.index_state.c_str() : "unknown");
     w.WriteKeyValue("watcher_health_state",
                     parsed ? pm.watcher_health_state.c_str() : "unknown");
-    w.WriteKeyValue("source_file_count", pm.source_file_count);
-    w.WriteKeyValue("skipped_file_count", pm.skipped_file_count);
-    w.WriteKeyValue("dirty_path_count_estimate", pm.dirty_path_count_estimate);
-    w.WriteKeyValue("index_generation",
-                    static_cast<uint64_t>(pm.index_generation));
-    w.WriteKeyValue("schema_version_major", pm.schema_version_major);
-    w.WriteKeyValue("schema_version_minor", pm.schema_version_minor);
+    if (request.stats || !request.index_age) {
+      w.WriteKeyValue("source_file_count", pm.source_file_count);
+      w.WriteKeyValue("skipped_file_count", pm.skipped_file_count);
+      w.WriteKeyValue("dirty_path_count_estimate", pm.dirty_path_count_estimate);
+      w.WriteKeyValue("index_generation",
+                      static_cast<uint64_t>(pm.index_generation));
+      w.WriteKeyValue("schema_version_major", pm.schema_version_major);
+      w.WriteKeyValue("schema_version_minor", pm.schema_version_minor);
+    }
+    if (request.index_age || request.stats) {
+      w.WriteKeyValue("index_age_seconds", index_age_seconds);
+    }
+    if (request.service_status || request.stats) {
+      w.WriteKeyValue("service_running", service_running);
+    }
     w.EndObject();
     std::cout << w.Str() << "\n";
   } else {
@@ -1224,17 +1735,24 @@ int RunCheck(const AgentRequest& request) {
       std::cout << "  index_state: " << pm.index_state << "\n";
       std::cout << "  watcher_health_state: " << pm.watcher_health_state
                 << "\n";
-      std::cout << "  source_file_count: " << pm.source_file_count << "\n";
-      std::cout << "  skipped_file_count: " << pm.skipped_file_count << "\n";
-      std::cout << "  index_generation: " << pm.index_generation << "\n";
+      if (request.stats || !request.index_age) {
+        std::cout << "  source_file_count: " << pm.source_file_count << "\n";
+        std::cout << "  skipped_file_count: " << pm.skipped_file_count << "\n";
+        std::cout << "  index_generation: " << pm.index_generation << "\n";
+      }
+      if (request.index_age || request.stats) {
+        std::cout << "  index_age_seconds: " << index_age_seconds << "\n";
+      }
+      if (request.service_status || request.stats) {
+        std::cout << "  service_running: " << (service_running ? "yes" : "no") << "\n";
+      }
     }
   }
   return 0;
 }
 
 int RunIndex(const AgentRequest& request) {
-  std::string root = request.root.has_value() ? request.root.value()
-                   : (request.args.empty() ? "." : request.args[0]);
+  std::string root = request.root.value_or(".");
   try {
     root = fs::absolute(root).string();
   } catch (...) {
@@ -1279,28 +1797,241 @@ int RunIndex(const AgentRequest& request) {
 
 int RunHelp(const AgentRequest& /*request*/) {
   std::cout <<
-      "loc --agent:<command> [args...] [options...]\n"
+      "loc --agent:<command> [options...]\n"
       "\n"
       "Commands:\n"
-      "  --agent:query <term> [root] [--kind symbol|text|file|auto] [--json]\n"
-      "  --agent:ls [path] [--depth N] [--pattern <glob>] [--json]\n"
-      "  --agent:tree [path] [--depth N] [--json]\n"
-      "  --agent:outline <file> [--json]\n"
-      "  --agent:read <file> [--lines A:B|--bytes A:B] [--json]\n"
-      "  --agent:scope <scope-id> [--json]\n"
-      "  --agent:check [path] [--index-age|--stats] [--json]\n"
-      "  --agent:complete <partial> [--limit N] [--json]\n"
-      "  --agent:index [root] [--full|--incremental] [--json]\n"
+      "  --agent:query --term <term> --root <path> [query-options]\n"
+      "  --agent:query --terms-file <file> --root <path> [query-options]\n"
+      "  --agent:ls --root <path> [--path <path>] [ls-options]\n"
+      "  --agent:tree --root <path> [--path <path>] [tree-options]\n"
+      "  --agent:outline --root <path> --file <file> [outline-options]\n"
+      "  --agent:read --root <path> --file <file> [read-options]\n"
+      "  --agent:scope --root <path> --scope-id <id> [read-options]\n"
+      "  --agent:check --root <path> [check-options]\n"
+      "  --agent:complete --partial <text> --root <path> [complete-options]\n"
+      "  --agent:index --root <path> [index-options]\n"
+      "  --agent:quit [--json]\n"
       "  --agent:help\n"
-      "  --agent:quit\n"
+      "\n"
+      "Query options:\n"
+      "  --term <term>       Query term (repeatable)\n"
+      "  --terms-file <file> File with query terms\n"
+      "  --kind auto|function|variable|class|text\n"
+      "  --role all|definition|assignment|read\n"
+      "  --context [N]       Context lines (default 2)\n"
+      "  --scope function|class|block\n"
+      "  --block-levels N\n"
+      "  --case-sensitive\n"
+      "  --files             File-only output\n"
+      "\n"
+      "Read options:\n"
+      "  --lines A:B         Line range\n"
+      "  --bytes A:B         Byte range\n"
+      "  --max-tokens N\n"
+      "  --max-bytes N\n"
       "\n"
       "Common flags:\n"
       "  --json              Output NDJSON\n"
       "  --limit N           Limit results\n"
+      "  --depth N           Directory depth limit\n"
+      "  --pattern <glob>    Glob pattern\n"
       "  --readiness <p>     build_if_missing|wait_for_ready|repair_if_needed|"
       "require_ready\n"
       "  --verify-live <p>   none|stat|file\n";
   return 0;
+}
+
+int RunTree(const AgentRequest& request) {
+  std::string root = request.root.value_or(".");
+  try { root = fs::absolute(root).string(); } catch (...) {}
+  std::string path;
+  if (request.path.has_value()) {
+    path = (fs::path(root) / request.path.value()).string();
+  } else {
+    path = root;
+  }
+  try { path = fs::absolute(path).string(); } catch (...) {}
+
+  if (!ValidatePathContained(root, path)) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "path_not_allowed",
+                     "Path escapes project root.");
+    } else {
+      std::cout << "error: path_not_allowed - Path escapes project root.\n";
+    }
+    return 1;
+  }
+
+  bool json = request.json;
+  uint32_t max_depth = request.depth.value_or(std::numeric_limits<uint32_t>::max());
+  bool flat = request.flat;
+  uint32_t limit = request.limit.value_or(std::numeric_limits<uint32_t>::max());
+  std::string loc_dir = (fs::path(root) / ".LOC").string();
+
+  if (json) {
+    JsonWriter w;
+    w.BeginObject();
+    w.WriteKeyValue("type", "begin");
+    w.WriteKeyValue("command", "tree");
+    w.WriteKeyValue("path", path.c_str());
+    w.EndObject();
+    std::cout << w.Str() << "\n";
+  }
+
+  uint32_t count = 0;
+  try {
+    if (flat || max_depth == 0) {
+      for (const auto& entry : fs::directory_iterator(
+               path, fs::directory_options::skip_permission_denied)) {
+        std::string fname = entry.path().filename().string();
+        if (entry.is_directory()) {
+          if (ShouldSkipDirectoryName(fname)) continue;
+          if (entry.path().string().find(loc_dir) != std::string::npos) continue;
+        } else {
+          if (ShouldSkipFileName(fname)) continue;
+        }
+        if (json) {
+          JsonWriter w;
+          w.BeginObject();
+          w.WriteKeyValue("type", "file");
+          w.WriteKeyValue("path", entry.path().string().c_str());
+          w.WriteKeyValue("depth", 0U);
+          w.EndObject();
+          std::cout << w.Str() << "\n";
+        } else {
+          std::cout << entry.path().string() << "\n";
+        }
+        if (++count >= limit) break;
+      }
+    } else {
+      for (auto it = fs::recursive_directory_iterator(
+               path, fs::directory_options::skip_permission_denied);
+           it != fs::recursive_directory_iterator(); ++it) {
+        uint32_t depth = static_cast<uint32_t>(it.depth());
+        std::string fname = it->path().filename().string();
+        if (it->is_directory()) {
+          if (ShouldSkipDirectoryName(fname)) {
+            it.disable_recursion_pending();
+            continue;
+          }
+          if (it->path().string().find(loc_dir) != std::string::npos) {
+            it.disable_recursion_pending();
+            continue;
+          }
+          if (depth >= max_depth) {
+            it.disable_recursion_pending();
+          }
+        } else {
+          if (ShouldSkipFileName(fname)) continue;
+        }
+        if (json) {
+          JsonWriter w;
+          w.BeginObject();
+          w.WriteKeyValue("type", "file");
+          w.WriteKeyValue("path", it->path().string().c_str());
+          w.WriteKeyValue("depth", depth);
+          w.EndObject();
+          std::cout << w.Str() << "\n";
+        } else {
+          std::cout << std::string(depth * 2, ' ') << fname << "\n";
+        }
+        if (++count >= limit) break;
+      }
+    }
+  } catch (const std::exception&) {
+    // ignore
+  }
+
+  if (json) {
+    JsonWriter w;
+    w.BeginObject();
+    w.WriteKeyValue("type", "end");
+    w.WriteKeyValue("count", count);
+    w.EndObject();
+    std::cout << w.Str() << "\n";
+  }
+  return 0;
+}
+
+int RunComplete(const AgentRequest& request) {
+  if (!request.partial.has_value()) {
+    if (request.json) {
+      WriteErrorJson(std::cout, "invalid_request",
+                     "No partial term provided. Use --partial <text>.");
+    } else {
+      std::cout << "error: invalid_request - No partial term provided. Use --partial <text>.\n";
+    }
+    return 1;
+  }
+
+  std::string partial = request.partial.value();
+  std::string root = request.root.value_or(".");
+  try { root = fs::absolute(root).string(); } catch (...) {}
+
+  bool json = request.json;
+  uint32_t limit = request.limit.value_or(20);
+  std::string kind = request.complete_kind.value_or("auto");
+
+  std::vector<std::string> candidates;
+
+  // filesystem-based candidates
+  if (kind == "auto" || kind == "file") {
+    try {
+      fs::path search_dir = fs::path(root);
+      std::string pattern = partial + "*";
+      if (fs::exists(search_dir)) {
+        for (const auto& entry : fs::directory_iterator(
+                 search_dir, fs::directory_options::skip_permission_denied)) {
+          std::string fname = entry.path().filename().string();
+          if (GlobMatch(pattern, fname)) {
+            candidates.push_back(fname);
+            if (candidates.size() >= limit) break;
+          }
+        }
+      }
+    } catch (const std::exception&) {
+      // ignore
+    }
+  }
+
+  bool truncated = false;
+  if (candidates.size() > limit) {
+    candidates.resize(limit);
+    truncated = true;
+  }
+
+  if (json) {
+    JsonWriter w;
+    w.BeginObject();
+    w.WriteKeyValue("type", "result");
+    w.WriteKeyValue("partial", partial.c_str());
+    w.WriteKeyValue("truncated", truncated);
+    w.BeginArray("candidates");
+    for (const auto& c : candidates) {
+      w.BeginObject();
+      w.WriteKeyValue("label", c.c_str());
+      w.WriteKeyValue("kind", "file");
+      w.EndObject();
+    }
+    w.EndArray();
+    w.EndObject();
+    std::cout << w.Str() << "\n";
+  } else {
+    for (const auto& c : candidates) {
+      std::cout << c << "\n";
+    }
+  }
+  return 0;
+}
+
+int RunQuit(const AgentRequest& request) {
+  if (request.json) {
+    WriteErrorJson(std::cout, "not_implemented",
+                   "quit is only available in service mode.");
+  } else {
+    std::cout << "quit is only available in service mode.\n";
+  }
+  return 1;
 }
 
 int RunStub(const AgentRequest& request, const char* name) {
@@ -1352,17 +2083,12 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
     else return false;
   }
 
-  // Collect positional arguments (all non-flag args immediately after command)
+  // Parse flags. Reject all positional arguments after --agent:<cmd>.
   for (int i = cmd_idx + 1; i < argc; ++i) {
     std::string arg = argv[i];
-    if (StartsWith(arg, "--")) break;
-    out.args.push_back(arg);
-  }
-
-  // Parse flags
-  for (int i = cmd_idx + 1; i < argc; ++i) {
-    std::string arg = argv[i];
-    if (!StartsWith(arg, "--")) continue;
+    if (!StartsWith(arg, "--")) {
+      return false;
+    }
 
     if (arg == "--json") {
       out.json = true;
@@ -1384,7 +2110,7 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
       out.incremental = true;
     } else if (arg == "--dirs-only") {
       out.dirs_only = true;
-    } else if (arg == "--files-only") {
+    } else if (arg == "--files-only" || arg == "--files") {
       out.files_only = true;
     } else if (arg == "--flat") {
       out.flat = true;
@@ -1395,6 +2121,28 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
     } else if (arg == "--kind" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
       out.query_options->kind = argv[++i];
+    } else if (arg == "--role" && i + 1 < argc) {
+      if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
+      out.query_options->role = argv[++i];
+    } else if (arg == "--context") {
+      if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
+      if (i + 1 < argc && argv[i + 1][0] != '-') {
+        uint32_t v = 0;
+        if (!TryParseUint32(argv[++i], v)) return false;
+        out.query_options->context_before = v;
+        out.query_options->context_after = v;
+      } else {
+        out.query_options->context_before = 2;
+        out.query_options->context_after = 2;
+      }
+    } else if (arg == "--scope" && i + 1 < argc) {
+      if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
+      out.query_options->surrounding_code = argv[++i];
+    } else if (arg == "--block-levels" && i + 1 < argc) {
+      if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
+      uint32_t v = 0;
+      if (!TryParseUint32(argv[++i], v)) return false;
+      out.query_options->block_levels = v;
     } else if (arg == "--limit" && i + 1 < argc) {
       uint32_t v = 0;
       if (!TryParseUint32(argv[++i], v)) return false;
@@ -1405,6 +2153,20 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
       out.depth = v;
     } else if (arg == "--pattern" && i + 1 < argc) {
       out.pattern = argv[++i];
+    } else if (arg == "--root" && i + 1 < argc) {
+      out.root = argv[++i];
+    } else if (arg == "--term" && i + 1 < argc) {
+      out.terms.push_back(argv[++i]);
+    } else if (arg == "--terms-file" && i + 1 < argc) {
+      out.terms_file = argv[++i];
+    } else if (arg == "--path" && i + 1 < argc) {
+      out.path = argv[++i];
+    } else if (arg == "--file" && i + 1 < argc) {
+      out.file = argv[++i];
+    } else if (arg == "--scope-id" && i + 1 < argc) {
+      out.scope_id = argv[++i];
+    } else if (arg == "--partial" && i + 1 < argc) {
+      out.partial = argv[++i];
     } else if (arg == "--lines" && i + 1 < argc) {
       if (!out.read_options.has_value()) out.read_options = AgentReadOptions();
       std::string val = argv[++i];
@@ -1468,6 +2230,23 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
     }
   }
 
+  // Every project-scoped command MUST have --root.
+  if (out.command != AgentCommand::help && out.command != AgentCommand::quit) {
+    if (!out.root.has_value()) return false;
+  }
+
+  // Normalize and contain --path and --file under --root.
+  if (out.root.has_value()) {
+    if (out.path.has_value()) {
+      std::string full = (fs::path(out.root.value()) / out.path.value()).string();
+      if (!ValidatePathContained(out.root.value(), full)) return false;
+    }
+    if (out.file.has_value()) {
+      std::string full = (fs::path(out.root.value()) / out.file.value()).string();
+      if (!ValidatePathContained(out.root.value(), full)) return false;
+    }
+  }
+
   return true;
 }
 
@@ -1475,17 +2254,27 @@ int ExecuteAgentRequest(const AgentRequest& request) {
   switch (request.command) {
     case AgentCommand::query:    return RunQuery(request);
     case AgentCommand::ls:       return RunLs(request);
-    case AgentCommand::tree:     return RunStub(request, "tree");
+    case AgentCommand::tree:     return RunTree(request);
     case AgentCommand::check:    return RunCheck(request);
-    case AgentCommand::complete: return RunStub(request, "complete");
+    case AgentCommand::complete: return RunComplete(request);
     case AgentCommand::help:     return RunHelp(request);
-    case AgentCommand::quit:     return RunStub(request, "quit");
+    case AgentCommand::quit:     return RunQuit(request);
     case AgentCommand::outline:  return RunOutline(request);
     case AgentCommand::read:     return RunRead(request);
     case AgentCommand::scope:    return RunScope(request);
     case AgentCommand::index:    return RunIndex(request);
   }
   return 1;
+}
+
+int ExecuteAgentRequest(const AgentRequest& request, std::ostream& out) {
+  static std::mutex cout_redirect_mutex;
+  std::lock_guard<std::mutex> lock(cout_redirect_mutex);
+  std::streambuf* old_buf = std::cout.rdbuf();
+  std::cout.rdbuf(out.rdbuf());
+  int code = ExecuteAgentRequest(request);
+  std::cout.rdbuf(old_buf);
+  return code;
 }
 
 static std::string JsonEscape(const std::string& s) {
@@ -1537,15 +2326,20 @@ static std::string SerializeAgentRequest(const AgentRequest& req) {
     first = false;
   };
 
-  if (!req.args.empty()) {
+  if (!req.terms.empty()) {
     comma();
-    oss << "\"args\":[";
-    for (size_t i = 0; i < req.args.size(); ++i) {
+    oss << "\"terms\":[";
+    for (size_t i = 0; i < req.terms.size(); ++i) {
       if (i > 0) oss << ",";
-      oss << "\"" << JsonEscape(req.args[i]) << "\"";
+      oss << "\"" << JsonEscape(req.terms[i]) << "\"";
     }
     oss << "]";
   }
+  if (req.terms_file.has_value()) { comma(); oss << "\"terms_file\":\"" << JsonEscape(req.terms_file.value()) << "\""; }
+  if (req.file.has_value()) { comma(); oss << "\"file\":\"" << JsonEscape(req.file.value()) << "\""; }
+  if (req.path.has_value()) { comma(); oss << "\"path\":\"" << JsonEscape(req.path.value()) << "\""; }
+  if (req.scope_id.has_value()) { comma(); oss << "\"scope_id\":\"" << JsonEscape(req.scope_id.value()) << "\""; }
+  if (req.partial.has_value()) { comma(); oss << "\"partial\":\"" << JsonEscape(req.partial.value()) << "\""; }
 
   if (req.json) { comma(); oss << "\"json\":true"; }
   if (req.root.has_value()) { comma(); oss << "\"root\":\"" << JsonEscape(req.root.value()) << "\""; }
@@ -1589,6 +2383,7 @@ static std::string SerializeAgentRequest(const AgentRequest& req) {
   if (req.query_options.has_value()) {
     const auto& qo = req.query_options.value();
     if (qo.kind.has_value()) { comma(); oss << "\"kind\":\"" << JsonEscape(qo.kind.value()) << "\""; }
+    if (qo.role.has_value()) { comma(); oss << "\"role\":\"" << JsonEscape(qo.role.value()) << "\""; }
     if (qo.case_sensitive) { comma(); oss << "\"case_sensitive\":true"; }
     if (qo.dedupe_surrounding) { comma(); oss << "\"dedupe_surrounding\":true"; }
     if (qo.max_files_per_symbol.has_value()) { comma(); oss << "\"max_files_per_symbol\":" << qo.max_files_per_symbol.value(); }
@@ -1616,21 +2411,31 @@ static std::string SerializeAgentRequest(const AgentRequest& req) {
   return oss.str();
 }
 
-static bool TryServiceMode(const AgentRequest& request) {
+static int TryServiceMode(const AgentRequest& request) {
   std::string root = request.root.value_or(".");
-  if (!loc::IsServiceRunning(root)) return false;
+  if (!loc::IsServiceRunning(root)) return -1;
   std::string ep = loc::GetServiceEndpoint(root);
   auto client = loc::CreateIpcClient();
-  if (!client->Connect(ep)) return false;
+  if (!client->Connect(ep)) return -1;
 
   std::string json = SerializeAgentRequest(request);
   client->Send(json + "\n");
 
+  int exit_code = 0;
   std::string line;
   while (client->ReceiveLine(line)) {
+    // Detect and consume the service exit-code trailer.
+    if (line.find("\"type\":\"_service_exit\"") != std::string::npos) {
+      auto code_pos = line.find("\"code\":");
+      if (code_pos != std::string::npos) {
+        exit_code = static_cast<int>(
+            std::strtol(line.c_str() + code_pos + 7, nullptr, 10));
+      }
+      continue;
+    }
     std::cout << line << "\n";
   }
-  return true;
+  return exit_code;
 }
 
 int RunAgentMode(int argc, char* argv[]) {
@@ -1640,8 +2445,9 @@ int RunAgentMode(int argc, char* argv[]) {
     return 1;
   }
 
-  if (TryServiceMode(request)) {
-    return 0;
+  int service_result = TryServiceMode(request);
+  if (service_result >= 0) {
+    return service_result;
   }
 
   return ExecuteAgentRequest(request);

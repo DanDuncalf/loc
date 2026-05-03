@@ -3,20 +3,32 @@
 #include "loc_agent.h"
 #include "loc_builder.h"
 #include "loc_ipc.h"
+#include "loc_json.h"
 #include "loc_persist.h"
 #include "loc_schema.h"
 #include "loc_watcher.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <regex>
+#include <mutex>
+#include <optional>
+#include <queue>
 #include <sstream>
+#include <thread>
+#include <unordered_map>
 
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <signal.h>
+#include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -34,116 +46,87 @@ std::string ToAbsolutePath(const std::string& path) {
 }
 
 // -------------------------------------------------------------------
-// Minimal JSON extraction helpers (regex-based, for v1 simplicity)
+// Files table reader (duplicated here to avoid cross-file dependency)
+// -------------------------------------------------------------------
+bool LoadFilesTable(const std::string& path,
+                    std::vector<FileEntry>& out_entries,
+                    std::string& out_strings) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return false;
+
+  struct Header {
+    uint32_t magic;
+    uint32_t version_major;
+    uint32_t version_minor;
+    uint32_t reserved;
+    uint64_t file_count;
+    uint64_t reserved2;
+  };
+  static_assert(sizeof(Header) == 32, "Header size mismatch");
+
+  Header header = {};
+  file.read(reinterpret_cast<char*>(&header), sizeof(header));
+  if (!file || header.magic != 0x46494C45) return false;
+
+  out_entries.resize(header.file_count);
+  if (header.file_count > 0) {
+    file.read(reinterpret_cast<char*>(out_entries.data()),
+              header.file_count * sizeof(FileEntry));
+    if (!file) return false;
+  }
+
+  file.seekg(0, std::ios::end);
+  size_t total = static_cast<size_t>(file.tellg());
+  size_t strings_offset =
+      sizeof(header) + static_cast<size_t>(header.file_count) * sizeof(FileEntry);
+  if (total > strings_offset) {
+    size_t strings_size = total - strings_offset;
+    out_strings.resize(strings_size);
+    file.seekg(static_cast<std::streamoff>(strings_offset), std::ios::beg);
+    file.read(out_strings.data(), static_cast<std::streamsize>(strings_size));
+    if (!file) return false;
+  } else {
+    out_strings.clear();
+  }
+  return true;
+}
+
+// -------------------------------------------------------------------
+// JSON request helpers using the bounded JsonParser
 // -------------------------------------------------------------------
 
-std::string ExtractJsonStringValue(const std::string& json, const std::string& key) {
-  std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
-  std::smatch m;
-  if (std::regex_search(json, m, re)) {
-    return m[1].str();
+static bool ExtractPayloadRaw(const std::string& json, std::string& out) {
+  // Find the raw "payload" object substring by brace matching.
+  size_t pos = json.find("\"payload\"");
+  if (pos == std::string::npos) return false;
+  pos = json.find(':', pos);
+  if (pos == std::string::npos) return false;
+  ++pos;
+  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                               json[pos] == '\n' || json[pos] == '\r')) {
+    ++pos;
   }
-  return {};
-}
-
-bool ExtractJsonBoolValue(const std::string& json, const std::string& key,
-                          bool default_val = false) {
-  std::regex re("\"" + key + "\"\\s*:\\s*(true|false)");
-  std::smatch m;
-  if (std::regex_search(json, m, re)) {
-    return m[1].str() == "true";
-  }
-  return default_val;
-}
-
-std::optional<uint32_t> ExtractJsonUint32Value(const std::string& json,
-                                               const std::string& key) {
-  std::regex re("\"" + key + "\"\\s*:\\s*(\\d+)");
-  std::smatch m;
-  if (std::regex_search(json, m, re)) {
-    return static_cast<uint32_t>(std::strtoul(m[1].str().c_str(), nullptr, 10));
-  }
-  return std::nullopt;
-}
-
-std::optional<uint64_t> ExtractJsonUint64Value(const std::string& json,
-                                               const std::string& key) {
-  std::regex re("\"" + key + "\"\\s*:\\s*(\\d+)");
-  std::smatch m;
-  if (std::regex_search(json, m, re)) {
-    return std::strtoull(m[1].str().c_str(), nullptr, 10);
-  }
-  return std::nullopt;
-}
-
-std::string ExtractJsonPayload(const std::string& json) {
-  std::regex payload_re("\"payload\"\\s*:\\s*(\\{)");
-  std::smatch m;
-  if (!std::regex_search(json, m, payload_re)) return {};
-  size_t start = m.position(1);
+  if (pos >= json.size() || json[pos] != '{') return false;
+  size_t start = pos;
   size_t depth = 1;
-  size_t i = start + 1;
-  while (i < json.size() && depth > 0) {
-    if (json[i] == '"') {
-      ++i;
-      while (i < json.size() && json[i] != '"') {
-        if (json[i] == '\\' && i + 1 < json.size()) ++i;
-        ++i;
+  ++pos;
+  while (pos < json.size() && depth > 0) {
+    char c = json[pos];
+    if (c == '"') {
+      ++pos;
+      while (pos < json.size() && json[pos] != '"') {
+        if (json[pos] == '\\' && pos + 1 < json.size()) ++pos;
+        ++pos;
       }
-      if (i < json.size()) ++i;
+      if (pos < json.size()) ++pos;
     } else {
-      if (json[i] == '{') ++depth;
-      else if (json[i] == '}') --depth;
-      ++i;
+      if (c == '{') ++depth;
+      else if (c == '}') --depth;
+      ++pos;
     }
   }
-  return json.substr(start, i - start);
-}
-
-std::vector<std::string> ExtractJsonStringArray(const std::string& json,
-                                                const std::string& key) {
-  std::vector<std::string> result;
-  std::regex key_re("\"" + key + "\"\\s*:\\s*\\[");
-  std::smatch m;
-  if (!std::regex_search(json, m, key_re)) return result;
-
-  size_t start = m.position() + m.length();
-  size_t i = start;
-  bool in_string = false;
-  std::string current;
-  while (i < json.size()) {
-    char c = json[i];
-    if (!in_string) {
-      if (c == '"') {
-        in_string = true;
-        current.clear();
-      } else if (c == ']') {
-        break;
-      }
-    } else {
-      if (c == '\\' && i + 1 < json.size()) {
-        ++i;
-        switch (json[i]) {
-          case '"': current += '"'; break;
-          case '\\': current += '\\'; break;
-          case '/': current += '/'; break;
-          case 'b': current += '\b'; break;
-          case 'f': current += '\f'; break;
-          case 'n': current += '\n'; break;
-          case 'r': current += '\r'; break;
-          case 't': current += '\t'; break;
-          default: current += json[i]; break;
-        }
-      } else if (c == '"') {
-        in_string = false;
-        result.push_back(current);
-      } else {
-        current += c;
-      }
-    }
-    ++i;
-  }
-  return result;
+  out = json.substr(start, pos - start);
+  return true;
 }
 
 }  // namespace
@@ -180,17 +163,48 @@ bool ServiceRuntime::LoadOrBuildIndex() {
     }
   }
 
-  // Verify the index can be loaded (v1: we reload per-request via
-  // ExecuteAgentRequest, but we validate at startup).
-  ArenaAllocator arena;
-  StringPool pool(arena);
-  SymbolIndex index(arena);
-  if (!IndexSerializer::ReadIndex(index_path, arena, index, pool)) {
-    std::cerr << "Failed to load index from " << index_path << "\n";
+  if (!LoadSnapshot()) {
+    std::cerr << "Failed to load initial index snapshot.\n";
     return false;
   }
 
   return true;
+}
+
+bool ServiceRuntime::LoadSnapshot() {
+  std::string loc_dir = (fs::path(options_.root_path) / ".LOC").string();
+  std::string index_path = (fs::path(loc_dir) / kIndexFileName).string();
+
+  auto snapshot = std::make_shared<LoadedIndex>();
+  if (IndexSerializer::ReadIndex(index_path, snapshot->arena, snapshot->index,
+                                  snapshot->pool) != LoadStatus::kOk) {
+    return false;
+  }
+
+  std::string files_path = (fs::path(loc_dir) / kFilesFileName).string();
+  LoadFilesTable(files_path, snapshot->file_entries, snapshot->file_strings);
+
+  // Build string-to-id lookup for thread-safe querying without Intern().
+  for (auto it = snapshot->index.begin(); it != snapshot->index.end(); ++it) {
+    const SymbolEntry* entry = snapshot->index.GetSymbolEntry(*it);
+    if (!entry) continue;
+    std::string_view sv = snapshot->pool.Resolve(entry->string_id);
+    snapshot->string_id_by_text[std::string(sv)] = entry->string_id;
+  }
+
+  PublishSnapshot(std::move(snapshot));
+  return true;
+}
+
+void ServiceRuntime::PublishSnapshot(
+    std::shared_ptr<const LoadedIndex> snapshot) {
+  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  active_snapshot_ = std::move(snapshot);
+}
+
+std::shared_ptr<const LoadedIndex> ServiceRuntime::GetSnapshot() const {
+  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  return active_snapshot_;
 }
 
 bool ServiceRuntime::WriteServiceLock() {
@@ -227,13 +241,29 @@ bool ServiceRuntime::WriteEndpoint(const std::string& endpoint) {
   return true;
 }
 
-void ServiceRuntime::HandleRequest(const std::string& request_json) {
-  std::string command = ExtractJsonStringValue(request_json, "command");
-  if (command.empty()) {
-    std::cout << "{\"type\":\"error\",\"code\":\"invalid_request\","
-                 "\"message\":\"Missing command\"}\n";
-    return;
+int ServiceRuntime::HandleRequest(const std::string& request_json,
+                                  std::ostream& out) {
+  if (request_json.size() > JsonParser::kMaxInputSize) {
+    out << "{\"type\":\"error\",\"code\":\"request_too_large\","
+           "\"message\":\"Request exceeds maximum size\"}\n";
+    return 1;
   }
+
+  JsonNode doc;
+  JsonParseStatus status = JsonParser::Parse(request_json, doc);
+  if (status != JsonParseStatus::kOk || !doc.IsObject()) {
+    out << "{\"type\":\"error\",\"code\":\"invalid_request\","
+           "\"message\":\"Malformed JSON request\"}\n";
+    return 1;
+  }
+
+  const JsonNode* cmd_node = doc.Get("command");
+  if (!cmd_node || !cmd_node->IsString()) {
+    out << "{\"type\":\"error\",\"code\":\"invalid_request\","
+           "\"message\":\"Missing command\"}\n";
+    return 1;
+  }
+  std::string command = cmd_node->string_value;
 
   AgentRequest req;
   if (command == "query")
@@ -259,78 +289,156 @@ void ServiceRuntime::HandleRequest(const std::string& request_json) {
   else if (command == "index")
     req.command = AgentCommand::index;
   else {
-    std::cout << "{\"type\":\"error\",\"code\":\"invalid_request\","
-                 "\"message\":\"Unknown command\"}\n";
-    return;
+    out << "{\"type\":\"error\",\"code\":\"invalid_request\","
+           "\"message\":\"Unknown command\"}\n";
+    return 1;
   }
 
-  std::string payload = ExtractJsonPayload(request_json);
-  const std::string& search_json = payload.empty() ? request_json : payload;
+  // Extract payload as raw substring for legacy symbol lookup fallback.
+  std::string payload_raw;
+  ExtractPayloadRaw(request_json, payload_raw);
 
-  req.args = ExtractJsonStringArray(request_json, "args");
-  if (req.args.empty() && req.command == AgentCommand::query) {
-    req.args = ExtractJsonStringArray(search_json, "symbols");
+  const JsonNode* payload_node = doc.Get("payload");
+
+  // Helper: look in payload first, then top-level doc.
+  auto find_node = [&](const char* key) -> const JsonNode* {
+    const JsonNode* n = payload_node && payload_node->IsObject()
+                            ? payload_node->Get(key)
+                            : nullptr;
+    if (n) return n;
+    return doc.Get(key);
+  };
+
+  // terms array (strict CLI field)
+  const JsonNode* terms_node = find_node("terms");
+  if (terms_node && terms_node->IsArray()) {
+    for (const auto& el : terms_node->array_elements) {
+      if (el.IsString()) req.terms.push_back(el.string_value);
+    }
   }
-  req.json = ExtractJsonBoolValue(request_json, "json");
-  if (!req.json && !payload.empty()) {
-    req.json = ExtractJsonBoolValue(search_json, "json");
+  // symbols array (legacy wire-protocol field, mapped to terms)
+  if (req.terms.empty() && req.command == AgentCommand::query) {
+    const JsonNode* symbols_node = find_node("symbols");
+    if (symbols_node && symbols_node->IsArray()) {
+      for (const auto& el : symbols_node->array_elements) {
+        if (el.IsString()) req.terms.push_back(el.string_value);
+      }
+    }
   }
 
-  std::string root = ExtractJsonStringValue(request_json, "root");
-  if (!root.empty()) {
-    req.root = root;
+  const JsonNode* file_node = find_node("file");
+  if (file_node && file_node->IsString()) req.file = file_node->string_value;
+
+  const JsonNode* scope_id_node = find_node("scope_id");
+  if (scope_id_node && scope_id_node->IsString()) req.scope_id = scope_id_node->string_value;
+
+  const JsonNode* partial_node = find_node("partial");
+  if (partial_node && partial_node->IsString()) req.partial = partial_node->string_value;
+
+  const JsonNode* path_node = find_node("path");
+  if (path_node && path_node->IsString()) req.path = path_node->string_value;
+
+  req.json = false;
+  const JsonNode* json_node = find_node("json");
+  if (json_node) {
+    if (json_node->IsBool()) req.json = json_node->bool_value;
+    else if (json_node->IsNumber()) req.json = json_node->AsUint32() != 0;
+  }
+
+  const JsonNode* root_node = find_node("root");
+  if (root_node && root_node->IsString()) {
+    req.root = root_node->string_value;
   } else {
     req.root = options_.root_path;
   }
 
-  req.limit = ExtractJsonUint32Value(request_json, "limit");
-  req.depth = ExtractJsonUint32Value(request_json, "depth");
+  const JsonNode* limit_node = find_node("limit");
+  if (limit_node && limit_node->IsNumber()) req.limit = limit_node->AsUint32();
 
-  std::string pattern = ExtractJsonStringValue(request_json, "pattern");
-  if (!pattern.empty()) req.pattern = pattern;
+  const JsonNode* depth_node = find_node("depth");
+  if (depth_node && depth_node->IsNumber()) req.depth = depth_node->AsUint32();
 
-  req.dirs_only = ExtractJsonBoolValue(request_json, "dirs_only");
-  req.files_only = ExtractJsonBoolValue(request_json, "files_only");
-  req.flat = ExtractJsonBoolValue(request_json, "flat");
-  req.symbols = ExtractJsonBoolValue(request_json, "symbols");
-  req.signatures = ExtractJsonBoolValue(request_json, "signatures");
-  req.full = ExtractJsonBoolValue(request_json, "full");
-  req.incremental = ExtractJsonBoolValue(request_json, "incremental");
-  req.index_age = ExtractJsonBoolValue(request_json, "index_age");
-  req.stats = ExtractJsonBoolValue(request_json, "stats");
-  req.service_status = ExtractJsonBoolValue(request_json, "service_status");
+  const JsonNode* pattern_node = find_node("pattern");
+  if (pattern_node && pattern_node->IsString()) req.pattern = pattern_node->string_value;
 
-  std::string readiness = ExtractJsonStringValue(request_json, "readiness");
-  if (readiness == "build_if_missing")
-    req.readiness_policy = ReadinessPolicy::build_if_missing;
-  else if (readiness == "wait_for_ready")
-    req.readiness_policy = ReadinessPolicy::wait_for_ready;
-  else if (readiness == "repair_if_needed")
-    req.readiness_policy = ReadinessPolicy::repair_if_needed;
-  else if (readiness == "require_ready")
-    req.readiness_policy = ReadinessPolicy::require_ready;
+  auto get_bool = [&](const char* key) -> bool {
+    const JsonNode* n = find_node(key);
+    if (!n) return false;
+    if (n->IsBool()) return n->bool_value;
+    if (n->IsNumber()) return n->AsUint32() != 0;
+    return false;
+  };
 
-  std::string verify = ExtractJsonStringValue(request_json, "verify");
-  if (verify == "none")
-    req.verification_policy = VerificationPolicy::none;
-  else if (verify == "stat")
-    req.verification_policy = VerificationPolicy::stat;
-  else if (verify == "file")
-    req.verification_policy = VerificationPolicy::file;
+  req.dirs_only = get_bool("dirs_only");
+  req.files_only = get_bool("files_only");
+  req.flat = get_bool("flat");
+  req.symbols = get_bool("symbols");
+  req.signatures = get_bool("signatures");
+  req.full = get_bool("full");
+  req.incremental = get_bool("incremental");
+  req.index_age = get_bool("index_age");
+  req.stats = get_bool("stats");
+  req.service_status = get_bool("service_status");
 
-  // Query options
-  std::string kind = ExtractJsonStringValue(request_json, "kind");
-  bool case_sensitive = ExtractJsonBoolValue(request_json, "case_sensitive");
-  bool dedupe_surrounding =
-      ExtractJsonBoolValue(request_json, "dedupe_surrounding");
-  auto max_files_per_symbol =
-      ExtractJsonUint32Value(request_json, "max_files_per_symbol");
-  auto max_positions_per_file =
-      ExtractJsonUint32Value(request_json, "max_positions_per_file");
-  auto context_before = ExtractJsonUint32Value(request_json, "context_before");
-  auto context_after = ExtractJsonUint32Value(request_json, "context_after");
-  std::string surrounding_code =
-      ExtractJsonStringValue(request_json, "surrounding_code");
+  const JsonNode* readiness_node = find_node("readiness");
+  if (readiness_node && readiness_node->IsString()) {
+    std::string r = readiness_node->string_value;
+    if (r == "build_if_missing")
+      req.readiness_policy = ReadinessPolicy::build_if_missing;
+    else if (r == "wait_for_ready")
+      req.readiness_policy = ReadinessPolicy::wait_for_ready;
+    else if (r == "repair_if_needed")
+      req.readiness_policy = ReadinessPolicy::repair_if_needed;
+    else if (r == "require_ready")
+      req.readiness_policy = ReadinessPolicy::require_ready;
+  }
+
+  const JsonNode* verify_node = find_node("verify");
+  if (verify_node && verify_node->IsString()) {
+    std::string v = verify_node->string_value;
+    if (v == "none")
+      req.verification_policy = VerificationPolicy::none;
+    else if (v == "stat")
+      req.verification_policy = VerificationPolicy::stat;
+    else if (v == "file")
+      req.verification_policy = VerificationPolicy::file;
+  }
+
+  // Query/read options: check payload first, then top level.
+  auto get_opt_string = [&](const char* key) -> std::optional<std::string> {
+    const JsonNode* n = find_node(key);
+    if (n && n->IsString()) return n->string_value;
+    return std::nullopt;
+  };
+  auto get_opt_uint32 = [&](const char* key) -> std::optional<uint32_t> {
+    const JsonNode* n = find_node(key);
+    if (n && n->IsNumber()) return n->AsUint32();
+    return std::nullopt;
+  };
+  auto get_opt_uint64 = [&](const char* key) -> std::optional<uint64_t> {
+    const JsonNode* n = find_node(key);
+    if (n && n->IsNumber()) return n->AsUint64();
+    return std::nullopt;
+  };
+
+  std::string kind = get_opt_string("kind").value_or("");
+  bool case_sensitive = false;
+  const JsonNode* cs_node = find_node("case_sensitive");
+  if (cs_node) {
+    if (cs_node->IsBool()) case_sensitive = cs_node->bool_value;
+    else if (cs_node->IsNumber()) case_sensitive = cs_node->AsUint32() != 0;
+  }
+  bool dedupe_surrounding = false;
+  const JsonNode* ds_node = find_node("dedupe_surrounding");
+  if (ds_node) {
+    if (ds_node->IsBool()) dedupe_surrounding = ds_node->bool_value;
+    else if (ds_node->IsNumber()) dedupe_surrounding = ds_node->AsUint32() != 0;
+  }
+  auto max_files_per_symbol = get_opt_uint32("max_files_per_symbol");
+  auto max_positions_per_file = get_opt_uint32("max_positions_per_file");
+  auto context_before = get_opt_uint32("context_before");
+  auto context_after = get_opt_uint32("context_after");
+  std::string surrounding_code = get_opt_string("surrounding_code").value_or("");
 
   if (!kind.empty() || case_sensitive || dedupe_surrounding ||
       max_files_per_symbol.has_value() || max_positions_per_file.has_value() ||
@@ -349,10 +457,10 @@ void ServiceRuntime::HandleRequest(const std::string& request_json) {
   }
 
   // Read options
-  auto lines_start = ExtractJsonUint32Value(request_json, "lines_start");
-  auto lines_end = ExtractJsonUint32Value(request_json, "lines_end");
-  auto bytes_start = ExtractJsonUint64Value(request_json, "bytes_start");
-  auto bytes_end = ExtractJsonUint64Value(request_json, "bytes_end");
+  auto lines_start = get_opt_uint32("lines_start");
+  auto lines_end = get_opt_uint32("lines_end");
+  auto bytes_start = get_opt_uint64("bytes_start");
+  auto bytes_end = get_opt_uint64("bytes_end");
 
   if (lines_start.has_value() || lines_end.has_value() ||
       bytes_start.has_value() || bytes_end.has_value()) {
@@ -363,9 +471,9 @@ void ServiceRuntime::HandleRequest(const std::string& request_json) {
     req.read_options->bytes_end = bytes_end;
   }
 
-  // max_tokens / max_bytes go to the struct matching the command
-  auto max_tokens = ExtractJsonUint32Value(request_json, "max_tokens");
-  auto max_bytes = ExtractJsonUint32Value(request_json, "max_bytes");
+  // max_tokens / max_bytes
+  auto max_tokens = get_opt_uint32("max_tokens");
+  auto max_bytes = get_opt_uint32("max_bytes");
   if (max_tokens.has_value() || max_bytes.has_value()) {
     if (req.command == AgentCommand::query) {
       if (!req.query_options.has_value()) req.query_options = AgentQueryOptions();
@@ -378,11 +486,73 @@ void ServiceRuntime::HandleRequest(const std::string& request_json) {
     }
   }
 
-  std::string complete_kind =
-      ExtractJsonStringValue(request_json, "complete_kind");
+  std::string complete_kind = get_opt_string("complete_kind").value_or("");
   if (!complete_kind.empty()) req.complete_kind = complete_kind;
 
-  ExecuteAgentRequest(req);
+  return ExecuteAgentRequest(req, out);
+}
+
+void ServiceRuntime::ProcessConnection(std::unique_ptr<IpcConnection> conn,
+                                       const std::string& request_line) {
+  std::ostringstream oss;
+  int exit_code = 0;
+  try {
+    exit_code = HandleRequest(request_line, oss);
+  } catch (const std::exception& e) {
+    oss << "{\"type\":\"error\",\"code\":\"internal_error\","
+           "\"message\":\""
+        << e.what() << "\"}\n";
+    exit_code = 1;
+  }
+
+  std::string response = oss.str();
+  conn->Send(response);
+  if (!response.empty() && response.back() != '\n') {
+    conn->Send("\n");
+  }
+
+  // Emit a trailer with the exit code so the CLI caller can mirror it.
+  std::ostringstream trailer;
+  trailer << "{\"type\":\"_service_exit\",\"code\":" << exit_code << "}\n";
+  conn->Send(trailer.str());
+}
+
+void ServiceRuntime::WorkerLoop() {
+  while (!stop_requested_) {
+    std::unique_lock<std::mutex> lock(queue_mutex_);
+    queue_cv_.wait(lock, [this]() {
+      return !work_queue_.empty() || stop_requested_;
+    });
+    if (stop_requested_) break;
+
+    auto item = std::move(work_queue_.front());
+    work_queue_.pop();
+    lock.unlock();
+
+    ProcessConnection(std::move(item.connection), item.request_line);
+  }
+}
+
+void ServiceRuntime::RebuildLoop() {
+  while (!stop_requested_) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (stop_requested_) break;
+    if (!rebuild_requested_.exchange(false)) continue;
+
+    IndexBuilder::Options opts;
+    opts.root_path = options_.root_path;
+    IndexBuilder builder(opts);
+    auto result = builder.BuildFull();
+    if (!result.success) {
+      std::cerr << "Watcher rebuild failed: " << result.error_message << "\n";
+      continue;
+    }
+
+    if (!LoadSnapshot()) {
+      std::cerr << "Failed to reload index after rebuild.\n";
+      continue;
+    }
+  }
 }
 
 void ServiceRuntime::Run() {
@@ -424,6 +594,13 @@ void ServiceRuntime::Run() {
     return;
   }
 
+  // Start worker threads.
+  int thread_count = options_.threads > 1 ? options_.threads : 1;
+  for (int i = 0; i < thread_count; ++i) {
+    workers_.emplace_back([this]() { WorkerLoop(); });
+  }
+
+  // Start file watcher if requested.
   std::unique_ptr<FileWatcher> watcher;
   if (options_.watch) {
     FileWatcher::Options wopts;
@@ -431,13 +608,7 @@ void ServiceRuntime::Run() {
     wopts.settle_ms = 200;
     wopts.on_changes = [this](std::vector<std::string> changed) {
       (void)changed;
-      IndexBuilder::Options opts;
-      opts.root_path = options_.root_path;
-      IndexBuilder builder(opts);
-      auto result = builder.BuildFull();
-      if (!result.success) {
-        std::cerr << "Watcher rebuild failed: " << result.error_message << "\n";
-      }
+      rebuild_requested_.store(true);
     };
 
     watcher = std::make_unique<FileWatcher>(wopts);
@@ -447,38 +618,57 @@ void ServiceRuntime::Run() {
     }
   }
 
+  // Start background rebuild thread.
+  rebuild_thread_ = std::thread([this]() { RebuildLoop(); });
+
   running_ = true;
 
+  // Main accept loop.
   while (!stop_requested_) {
     std::unique_ptr<IpcConnection> conn(server->AcceptConnection());
-    if (!conn) break;
+    if (!conn) {
+      if (stop_requested_) break;
+      continue;
+    }
     if (stop_requested_) break;
 
     std::string request_line;
-    if (conn->ReceiveLine(request_line)) {
-      if (request_line.find("\"command\":\"quit\"") != std::string::npos ||
-          request_line.find("\"command\":\"stop\"") != std::string::npos) {
-        conn->Send(
-            "{\"type\":\"end\",\"request_id\":\"quit\","
-            "\"message\":\"shutting down\"}\n");
-        Stop();
-        break;
-      }
-
-      std::streambuf* old_cout = std::cout.rdbuf();
-      std::ostringstream oss;
-      std::cout.rdbuf(oss.rdbuf());
-
-      HandleRequest(request_line);
-
-      std::cout.rdbuf(old_cout);
-      std::string response = oss.str();
-
-      conn->Send(response);
-      if (!response.empty() && response.back() != '\n') {
-        conn->Send("\n");
-      }
+    if (!conn->ReceiveLine(request_line)) {
+      continue;
     }
+
+    if (request_line.find("\"command\":\"quit\"") != std::string::npos ||
+        request_line.find("\"command\":\"stop\"") != std::string::npos) {
+      conn->Send(
+          "{\"type\":\"end\",\"request_id\":\"quit\","
+          "\"message\":\"shutting down\"}\n");
+      Stop();
+      break;
+    }
+
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    if (work_queue_.size() >= kMaxQueueDepth) {
+      conn->Send(
+          "{\"type\":\"error\",\"code\":\"service_busy\","
+          "\"message\":\"Worker pool exhausted, request rejected\"}\n");
+      continue;
+    }
+    work_queue_.push({std::move(conn), std::move(request_line)});
+    queue_cv_.notify_one();
+  }
+
+  // Graceful shutdown.
+  stop_requested_ = true;
+  queue_cv_.notify_all();
+
+  for (auto& t : workers_) {
+    if (t.joinable()) {
+      t.join();
+    }
+  }
+
+  if (rebuild_thread_.joinable()) {
+    rebuild_thread_.join();
   }
 
   if (watcher_) {
@@ -499,6 +689,7 @@ void ServiceRuntime::Stop() {
   if (watcher_) {
     watcher_->Stop();
   }
+  queue_cv_.notify_all();
 }
 
 bool ServiceRuntime::IsRunning() const { return running_; }
@@ -507,37 +698,133 @@ bool ServiceRuntime::IsRunning() const { return running_; }
 // Standalone helpers
 // -------------------------------------------------------------------
 
-bool IsServiceRunning(const std::string& root_path) {
+const char* ServiceStatusToString(ServiceStatus status) {
+  switch (status) {
+    case ServiceStatus::kNotRunning: return "not_running";
+    case ServiceStatus::kRunning: return "running";
+    case ServiceStatus::kStaleLock: return "stale_lock";
+    case ServiceStatus::kVersionMismatch: return "version_mismatch";
+    case ServiceStatus::kUnresponsive: return "unresponsive";
+  }
+  return "unknown";
+}
+
+ServiceStatusResult CheckServiceStatus(const std::string& root_path) {
+  ServiceStatusResult result;
   std::string abs_root;
   try {
     abs_root = fs::absolute(root_path).string();
   } catch (...) {
     abs_root = root_path;
   }
+  result.endpoint = GetServiceEndpoint(abs_root);
 
   std::string lock_path =
       (fs::path(abs_root) / ".LOC" / "service" / "lock").string();
-  if (!fs::exists(lock_path)) return false;
+  if (!fs::exists(lock_path)) {
+    result.status = ServiceStatus::kNotRunning;
+    return result;
+  }
 
   std::ifstream f(lock_path);
-  if (!f) return false;
+  if (!f) {
+    result.status = ServiceStatus::kNotRunning;
+    return result;
+  }
+
   std::string pid_str;
   std::getline(f, pid_str);
-  if (pid_str.empty()) return false;
+  if (pid_str.empty()) {
+    result.status = ServiceStatus::kStaleLock;
+    try {
+      fs::remove(lock_path);
+    } catch (...) {
+    }
+    return result;
+  }
 
 #ifdef _WIN32
   DWORD pid = static_cast<DWORD>(std::strtoul(pid_str.c_str(), nullptr, 10));
   HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
-  if (hProcess == nullptr) return false;
+  if (hProcess == nullptr) {
+    result.status = ServiceStatus::kStaleLock;
+    try {
+      fs::remove(lock_path);
+    } catch (...) {
+    }
+    return result;
+  }
   DWORD exit_code = 0;
-  bool running =
+  bool process_running =
       GetExitCodeProcess(hProcess, &exit_code) && exit_code == STILL_ACTIVE;
   CloseHandle(hProcess);
-  return running;
+  if (!process_running) {
+    result.status = ServiceStatus::kStaleLock;
+    try {
+      fs::remove(lock_path);
+    } catch (...) {
+    }
+    return result;
+  }
 #else
-  // Linux stub: assume running if lock exists.
-  return true;
+  pid_t pid = static_cast<pid_t>(std::strtol(pid_str.c_str(), nullptr, 10));
+  if (kill(pid, 0) != 0) {
+    result.status = ServiceStatus::kStaleLock;
+    try {
+      fs::remove(lock_path);
+    } catch (...) {
+    }
+    return result;
+  }
 #endif
+
+  // Process exists; verify endpoint responsiveness.
+  if (result.endpoint.empty()) {
+    result.status = ServiceStatus::kUnresponsive;
+    return result;
+  }
+
+  auto client = CreateIpcClient();
+  if (!client->Connect(result.endpoint)) {
+    result.status = ServiceStatus::kUnresponsive;
+    return result;
+  }
+
+  std::string ping =
+      "{\"version\":\"1\",\"request_id\":\"ping\",\"command\":"
+      "\"check\",\"payload\":{\"service_status\":true,\"json\":true}}";
+  if (!client->Send(ping + "\n")) {
+    result.status = ServiceStatus::kUnresponsive;
+    return result;
+  }
+
+  std::string response;
+  if (!client->ReceiveLine(response)) {
+    result.status = ServiceStatus::kUnresponsive;
+    return result;
+  }
+
+  if (response.find("\"type\":\"error\"") != std::string::npos &&
+      response.find("version") != std::string::npos) {
+    result.status = ServiceStatus::kVersionMismatch;
+    result.error_message = "Protocol version mismatch";
+    return result;
+  }
+
+  if (response.find("\"type\":\"check\"") != std::string::npos ||
+      response.find("\"type\":\"begin\"") != std::string::npos ||
+      response.find("\"index_state\"") != std::string::npos) {
+    result.status = ServiceStatus::kRunning;
+    return result;
+  }
+
+  result.status = ServiceStatus::kUnresponsive;
+  return result;
+}
+
+bool IsServiceRunning(const std::string& root_path) {
+  auto result = CheckServiceStatus(root_path);
+  return result.status == ServiceStatus::kRunning;
 }
 
 std::string GetServiceEndpoint(const std::string& root_path) {

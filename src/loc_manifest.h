@@ -10,6 +10,7 @@ class JsonWriter {
  public:
   JsonWriter();
   void BeginObject();
+  void BeginObject(const char* key);
   void EndObject();
   void BeginArray(const char* key);
   void EndArray();

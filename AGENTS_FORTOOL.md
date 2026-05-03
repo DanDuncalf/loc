@@ -26,17 +26,17 @@ Full-file and range reads use current file contents and include hash/range metad
 1. Find candidates with compact metadata:
 
    ```text
-   loc --agent:query Foo --kind symbol --json --limit 20
-   loc --agent:query "TODO|FIXME" --kind text --json --limit 20
-   loc --agent:ls src --depth 2 --pattern "*.cpp" --json
+   loc --agent:query --term Foo --root . --kind symbol --json --limit 20
+   loc --agent:query --term "TODO|FIXME" --root . --kind text --json --limit 20
+   loc --agent:ls --root . --path src --depth 2 --pattern "*.cpp" --json
    ```
 
 2. Request only the needed content:
 
    ```text
-   loc --agent:outline src/app.cpp --json
-   loc --agent:read src/app.cpp --lines 80:140 --max-tokens 1200 --json
-   loc --agent:scope scope:17:80:124 --max-tokens 1200 --json
+   loc --agent:outline --root . --file src/app.cpp --json
+   loc --agent:read --root . --file src/app.cpp --lines 80:140 --max-tokens 1200 --json
+   loc --agent:scope --root . --scope-id scope:17:80:124 --max-tokens 1200 --json
    ```
 
 3. Inspect returned metadata before editing:

@@ -7,6 +7,11 @@
 
 namespace loc {
 
+constexpr uint32_t kKindFunction = 1;  // bit 0
+constexpr uint32_t kKindVariable = 2;  // bit 1
+constexpr uint32_t kKindClass = 4;     // bit 2
+constexpr uint32_t kKindOther = 8;     // bit 3
+
 struct ScannedSymbol {
   std::string text;
   uint32_t kind_mask = 0;   // bit 0=function, bit 1=variable, bit 2=class, bit 3=other
@@ -17,6 +22,7 @@ struct ScannedSymbol {
 
 struct ScannedFile {
   std::string relative_path;       // relative to project root, using forward slashes
+  FileId file_id = 0;              // assigned before indexing, stable across tables
   uint64_t size_bytes = 0;
   uint64_t mtime_ns = 0;
   uint64_t content_hash64 = 0;

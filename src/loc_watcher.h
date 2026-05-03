@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loc_schema.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -29,6 +31,8 @@ class FileWatcher {
   void Stop();
 
   bool IsRunning() const;
+
+  IndexState GetState() const;
 
   // Manual notification for testing.
   void NotifyChange(const std::string& relative_path);

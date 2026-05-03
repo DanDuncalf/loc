@@ -37,7 +37,10 @@ class IndexBuilder {
 
   ManifestSummary BuildManifest(const std::vector<ScannedFile>& files,
                                 const std::vector<std::string>& errors,
-                                uint64_t build_time_ns);
+                                uint64_t build_time_ns,
+                                uint64_t index_checksum = 0,
+                                uint64_t files_checksum = 0,
+                                uint64_t lineidx_checksum = 0);
 };
 
 }  // namespace loc

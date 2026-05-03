@@ -423,7 +423,8 @@ bool TestBuilderRoundtrip() {
     loc::ArenaAllocator arena(65536);
     loc::StringPool pool(arena);
     loc::SymbolIndex index(arena);
-    if (!loc::IndexSerializer::ReadIndex(index_path.string(), arena, index, pool)) {
+    if (loc::IndexSerializer::ReadIndex(index_path.string(), arena, index, pool) !=
+        loc::LoadStatus::kOk) {
         std::cerr << "ReadIndex failed" << std::endl;
         return false;
     }

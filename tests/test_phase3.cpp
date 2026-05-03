@@ -1,5 +1,5 @@
 // Phase 3 Agent Mode CLI and Query Engine Unit Tests
-// Compile with: cl /std:c++17 /W3 /EHsc /Fe:tests\test_phase3.exe tests\test_phase3.cpp src\loc_agent.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp
+// Compile with: cl /std:c++17 /W3 /EHsc /Fe:tests\test_phase3.exe tests\test_phase3.cpp tests\test_util.cpp src\loc_agent.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp
 
 #include <iostream>
 #include <sstream>
@@ -12,6 +12,7 @@
 
 #include "../src/loc_agent.h"
 #include "../src/loc_cli_contract.h"
+#include "test_util.h"
 
 namespace fs = std::filesystem;
 
@@ -72,12 +73,12 @@ struct OutputCapture {
 bool TestParseQuery() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
-        "loc", "--agent:query", "Add", "--kind", "symbol", "--json",
-        "tests/fixtures/corpus_mixed_lang"
+        "loc", "--agent:query", "--term", "Add", "--root",
+        "tests/fixtures/corpus_mixed_lang", "--kind", "symbol", "--json"
     }, request);
     if (!parsed) return false;
     if (request.command != loc::AgentCommand::query) return false;
-    if (request.args.empty() || request.args[0] != "Add") return false;
+    if (request.terms.empty() || request.terms[0] != "Add") return false;
     if (!request.json) return false;
     if (!request.query_options.has_value()) return false;
     if (!request.query_options->kind.has_value() || request.query_options->kind.value() != "symbol") return false;
@@ -87,11 +88,12 @@ bool TestParseQuery() {
 bool TestParseLs() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
-        "loc", "--agent:ls", "src", "--depth", "2", "--pattern", "*.cpp", "--json"
+        "loc", "--agent:ls", "--root", "tests/fixtures/corpus_mixed_lang",
+        "--path", "src", "--depth", "2", "--pattern", "*.cpp", "--json"
     }, request);
     if (!parsed) return false;
     if (request.command != loc::AgentCommand::ls) return false;
-    if (request.args.empty() || request.args[0] != "src") return false;
+    if (!request.path.has_value() || request.path.value() != "src") return false;
     if (!request.depth.has_value() || request.depth.value() != 2) return false;
     if (!request.pattern.has_value() || request.pattern.value() != "*.cpp") return false;
     return true;
@@ -100,11 +102,12 @@ bool TestParseLs() {
 bool TestParseRead() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
-        "loc", "--agent:read", "src/math.cpp", "--lines", "1:10", "--json"
+        "loc", "--agent:read", "--root", "tests/fixtures/corpus_mixed_lang",
+        "--file", "src/math.cpp", "--lines", "1:10", "--json"
     }, request);
     if (!parsed) return false;
     if (request.command != loc::AgentCommand::read) return false;
-    if (request.args.empty() || request.args[0] != "src/math.cpp") return false;
+    if (!request.file.has_value() || request.file.value() != "src/math.cpp") return false;
     if (!request.read_options.has_value()) return false;
     if (!request.read_options->lines_start.has_value() || request.read_options->lines_start.value() != 1) return false;
     if (!request.read_options->lines_end.has_value() || request.read_options->lines_end.value() != 10) return false;
@@ -114,7 +117,7 @@ bool TestParseRead() {
 bool TestParseCheck() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
-        "loc", "--agent:check", ".", "--stats", "--json"
+        "loc", "--agent:check", "--root", ".", "--stats", "--json"
     }, request);
     if (!parsed) return false;
     if (request.command != loc::AgentCommand::check) return false;
@@ -135,9 +138,75 @@ bool TestParseHelp() {
 bool TestParseInvalidFlag() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
-        "loc", "--agent:query", "Foo", "--invalid-flag"
+        "loc", "--agent:query", "--term", "Foo", "--invalid-flag"
     }, request);
     if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsPositionalTerm() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "Add", "--root", "."
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsPositionalRoot() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "."
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsMissingRoot() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsPositionalFile() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:read", "--root", ".", "src/math.cpp"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseMultipleTerms() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "A", "--term", "B", "--root", "."
+    }, request);
+    if (!parsed) return false;
+    if (request.terms.size() != 2) return false;
+    if (request.terms[0] != "A" || request.terms[1] != "B") return false;
+    return true;
+}
+
+bool TestParsePathContainment() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:read", "--root", ".", "--file", "../outside.txt"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseLsWithPath() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:ls", "--root", ".", "--path", "src"
+    }, request);
+    if (!parsed) return false;
+    if (!request.path.has_value() || request.path.value() != "src") return false;
     return true;
 }
 
@@ -148,7 +217,7 @@ bool TestParseInvalidFlag() {
 bool TestQuerySymbolJson() {
     loc::AgentRequest request;
     request.command = loc::AgentCommand::query;
-    request.args = {"Add"};
+    request.terms = {"Add"};
     request.json = true;
     request.query_options = loc::AgentQueryOptions{};
     request.query_options->kind = "symbol";
@@ -169,7 +238,7 @@ bool TestQuerySymbolJson() {
 bool TestQuerySymbolCompact() {
     loc::AgentRequest request;
     request.command = loc::AgentCommand::query;
-    request.args = {"Add"};
+    request.terms = {"Add"};
     request.json = false;
     request.query_options = loc::AgentQueryOptions{};
     request.query_options->kind = "symbol";
@@ -181,7 +250,6 @@ bool TestQuerySymbolCompact() {
 
     if (code != 0) return false;
     if (output.find("Add") == std::string::npos) return false;
-    // Verify a file path appears (e.g., math.cpp)
     if (output.find("math.cpp") == std::string::npos) return false;
     return true;
 }
@@ -189,7 +257,7 @@ bool TestQuerySymbolCompact() {
 bool TestLsJson() {
     loc::AgentRequest request;
     request.command = loc::AgentCommand::ls;
-    request.args = {"src"};
+    request.path = "src";
     request.json = true;
     request.root = "tests/fixtures/corpus_mixed_lang";
 
@@ -198,7 +266,6 @@ bool TestLsJson() {
     std::string output = capture.str();
 
     if (code != 0) return false;
-    // Expect JSON array or object containing file paths
     if (output.find("math.cpp") == std::string::npos) return false;
     return true;
 }
@@ -206,7 +273,7 @@ bool TestLsJson() {
 bool TestReadJson() {
     loc::AgentRequest request;
     request.command = loc::AgentCommand::read;
-    request.args = {"src/math.cpp"};
+    request.file = "src/math.cpp";
     request.json = true;
     request.read_options = loc::AgentReadOptions{};
     request.read_options->lines_start = 1;
@@ -248,7 +315,6 @@ bool TestHelp() {
 
     if (code != 0) return false;
     if (output.empty()) return false;
-    // Help text should mention something help-related
     if (output.find("help") == std::string::npos && output.find("usage") == std::string::npos) return false;
     return true;
 }
@@ -264,7 +330,7 @@ bool TestQueryMissingIndex() {
 
     loc::AgentRequest request;
     request.command = loc::AgentCommand::query;
-    request.args = {"Foo"};
+    request.terms = {"Foo"};
     request.json = true;
     request.query_options = loc::AgentQueryOptions{};
     request.query_options->kind = "symbol";
@@ -274,7 +340,6 @@ bool TestQueryMissingIndex() {
     int code = loc::ExecuteAgentRequest(request);
     std::string output = capture.str();
 
-    // We expect an error message containing index_missing
     if (output.find("index_missing") == std::string::npos) return false;
     return true;
 }
@@ -297,14 +362,13 @@ bool TestIndexThenQuery() {
     {
         OutputCapture capture;
         int code = loc::ExecuteAgentRequest(idx_req);
-        // Allow non-zero if index already exists or other benign issue
         (void)code;
     }
 
     // Query for the symbol
     loc::AgentRequest q_req;
     q_req.command = loc::AgentCommand::query;
-    q_req.args = {"foo"};
+    q_req.terms = {"foo"};
     q_req.json = true;
     q_req.query_options = loc::AgentQueryOptions{};
     q_req.query_options->kind = "symbol";
@@ -320,6 +384,210 @@ bool TestIndexThenQuery() {
     return true;
 }
 
+bool TestQueryTextKind() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"TODO"};
+    request.json = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "text";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"type\":\"begin\"") == std::string::npos) return false;
+    if (output.find("\"type\":\"result\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestOutlineStrictFile() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::outline;
+    request.file = "src/math.cpp";
+    request.json = true;
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"type\":\"outline\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestCompleteStrictPartial() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::complete;
+    request.partial = "ma";
+    request.json = true;
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"type\":\"result\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestParseQueryFilesOnly() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".", "--files"
+    }, request);
+    if (!parsed) return false;
+    if (!request.files_only) return false;
+    return true;
+}
+
+bool TestParseQueryContext() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".", "--context", "3"
+    }, request);
+    if (!parsed) return false;
+    if (!request.query_options.has_value()) return false;
+    if (!request.query_options->context_before.has_value() || request.query_options->context_before.value() != 3) return false;
+    if (!request.query_options->context_after.has_value() || request.query_options->context_after.value() != 3) return false;
+    return true;
+}
+
+bool TestParseQueryContextDefault() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".", "--context"
+    }, request);
+    if (!parsed) return false;
+    if (!request.query_options.has_value()) return false;
+    if (!request.query_options->context_before.has_value() || request.query_options->context_before.value() != 2) return false;
+    if (!request.query_options->context_after.has_value() || request.query_options->context_after.value() != 2) return false;
+    return true;
+}
+
+bool TestQueryFilesOnlyJson() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"Add"};
+    request.json = true;
+    request.files_only = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "symbol";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"type\":\"result\"") == std::string::npos) return false;
+    if (output.find("\"symbol\":\"Add\"") == std::string::npos) return false;
+    if (output.find("\"positions\"") != std::string::npos) return false;
+    if (output.find("\"occurrence_count\"") == std::string::npos) return false;
+    if (output.find("\"uri\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestQueryFilesOnlyCompact() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"Add"};
+    request.json = false;
+    request.files_only = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "symbol";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("math.cpp") == std::string::npos) return false;
+    if (output.find(":Add") != std::string::npos) return false; // no position lines
+    return true;
+}
+
+bool TestQueryKindFunction() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"Add"};
+    request.json = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "function";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"symbol_found\":true") == std::string::npos) return false;
+    if (output.find("\"symbol_kind_mask\":") == std::string::npos) return false;
+    if (output.find("\"function\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestQueryKindClass() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"MathUtils"};
+    request.json = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "class";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"symbol_found\":true") == std::string::npos) return false;
+    if (output.find("\"class\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestQueryKindVariable() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"result"};
+    request.json = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "variable";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"symbol_found\":true") == std::string::npos) return false;
+    if (output.find("\"variable\"") == std::string::npos) return false;
+    return true;
+}
+
+bool TestQueryKindMismatch() {
+    loc::AgentRequest request;
+    request.command = loc::AgentCommand::query;
+    request.terms = {"Add"};
+    request.json = true;
+    request.query_options = loc::AgentQueryOptions{};
+    request.query_options->kind = "class";
+    request.root = "tests/fixtures/corpus_mixed_lang";
+
+    OutputCapture capture;
+    int code = loc::ExecuteAgentRequest(request);
+    std::string output = capture.str();
+
+    if (code != 0) return false;
+    if (output.find("\"symbol_found\":false") == std::string::npos) return false;
+    return true;
+}
+
 // -------------------------------------------------------------------
 // Main
 // -------------------------------------------------------------------
@@ -332,12 +600,28 @@ int main() {
 
     CleanupTestOutput();
 
+    // Ensure fixture index is built before tests that depend on it.
+    if (!loc_test::BuildFixtureIndex("tests/fixtures/corpus_mixed_lang")) {
+        std::cerr << "FAIL: BuildFixtureIndex failed" << std::endl;
+        return 1;
+    }
+
     RUN_TEST(TestParseQuery);
     RUN_TEST(TestParseLs);
     RUN_TEST(TestParseRead);
     RUN_TEST(TestParseCheck);
     RUN_TEST(TestParseHelp);
     RUN_TEST(TestParseInvalidFlag);
+    RUN_TEST(TestParseRejectsPositionalTerm);
+    RUN_TEST(TestParseRejectsPositionalRoot);
+    RUN_TEST(TestParseRejectsMissingRoot);
+    RUN_TEST(TestParseRejectsPositionalFile);
+    RUN_TEST(TestParseMultipleTerms);
+    RUN_TEST(TestParsePathContainment);
+    RUN_TEST(TestParseLsWithPath);
+    RUN_TEST(TestParseQueryFilesOnly);
+    RUN_TEST(TestParseQueryContext);
+    RUN_TEST(TestParseQueryContextDefault);
 
     RUN_TEST(TestQuerySymbolJson);
     RUN_TEST(TestQuerySymbolCompact);
@@ -348,12 +632,23 @@ int main() {
 
     RUN_TEST(TestQueryMissingIndex);
     RUN_TEST(TestIndexThenQuery);
+    RUN_TEST(TestQueryTextKind);
+    RUN_TEST(TestOutlineStrictFile);
+    RUN_TEST(TestCompleteStrictPartial);
+
+    RUN_TEST(TestQueryFilesOnlyJson);
+    RUN_TEST(TestQueryFilesOnlyCompact);
+    RUN_TEST(TestQueryKindFunction);
+    RUN_TEST(TestQueryKindClass);
+    RUN_TEST(TestQueryKindVariable);
+    RUN_TEST(TestQueryKindMismatch);
 
     std::cout << std::endl;
     std::cout << "========================================" << std::endl;
     std::cout << "Phase 3 Tests: " << g_passed << " passed, " << g_failed << " failed" << std::endl;
     std::cout << "========================================" << std::endl;
 
+    loc_test::RemoveFixtureIndex("tests/fixtures/corpus_mixed_lang");
     CleanupTestOutput();
 
     return g_failed > 0 ? 1 : 0;

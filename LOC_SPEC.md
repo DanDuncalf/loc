@@ -733,15 +733,48 @@ LOC has two CLI personalities:
 
 ### 10.1.1 Human Mode
 
-Human mode should preserve the current LOC counter/search ergonomics while adopting NCD-style maintenance switches where appropriate.
+Human mode adopts the rearchitected CLI: the first positional argument is always a locate term; counting is explicit via `--count`, `--summary`, or `--tree`.
 
 ```text
-loc [directory] [options]
-loc <pattern> [directory] [search-options]
+loc <term> [path] [locate-options]
+loc <term> --path <path> [locate-options]
+
+loc --count [path] [count-options]
+loc --summary [path] [count-options]
+loc --tree [path] [count-options]
+
 loc -r [root]                         Rebuild/repair the project index
 loc -c                                Edit LOC configuration
 loc -v | --version                    Print version
 loc -? | --help                       Show human help
+```
+
+Human locate options:
+
+```text
+--path <path>
+--files
+--context [N]
+--before N, -bN
+--after N, -aN
+--scope function|class|block
+--block-levels N
+--kind auto|function|variable|class|text
+--role all|definition|assignment|read
+--glob
+--case-sensitive
+--no-lines
+--no-marker
+--no-comments
+```
+
+Count options:
+
+```text
+--count [path]
+--summary [path]
+--tree [path]
+--depth N, -dN
 ```
 
 Human options should use NCD-style short forms where the meaning overlaps:
@@ -753,30 +786,104 @@ Human options should use NCD-style short forms where the meaning overlaps:
 
 ### 10.1.2 Agent Mode
 
-Agent mode should be the primary documented machine interface, aligned with NCD's `--agent:<cmd>` convention:
+Agent mode should be the primary documented machine interface, aligned with NCD's `--agent:<cmd>` convention. All agent commands use strict flag-based grammar — no positional roots, terms, paths, or files.
 
 ```text
-loc --agent:query <term> [--kind symbol|text|file|auto]
-          [--case-sensitive] [--limit N] [--json]
-          [--context-before N] [--context-after N]
-          [--surrounding-code none|function|class|auto]
-          [--dedupe-surrounding]
-          [--readiness wait_for_ready|require_ready|repair_if_needed|build_if_missing]
-          [--verify-live none|stat|file]
-          [--max-tokens N] [--max-bytes N]
-          [--max-files-per-symbol N] [--max-positions-per-file N]
-loc --agent:ls <path> [--depth N] [--dirs-only] [--files-only]
-          [--pattern <glob>] [--json]
-loc --agent:tree <path> [--depth N] [--flat] [--json]
-loc --agent:outline <file> [--symbols] [--signatures] [--json]
-loc --agent:read <file> [--lines A:B|--bytes A:B]
-          [--max-tokens N] [--max-bytes N] [--json]
-loc --agent:scope <scope-id> [--max-tokens N] [--max-bytes N] [--json]
-loc --agent:index <root> [--full|--incremental] [--wait] [--json]
-loc --agent:check <path>|--index-age|--stats|--service-status [--json]
-loc --agent:complete <partial> [--kind symbol|file|scope|auto] [--limit N] [--json]
+loc --agent:query --term <term> --root <path> [query-options]
+loc --agent:query --term <term> --term <term> --root <path> [query-options]
+loc --agent:query --terms-file <file> --root <path> [query-options]
+loc --agent:ls --root <path> [--path <path>] [ls-options]
+loc --agent:tree --root <path> [--path <path>] [tree-options]
+loc --agent:outline --root <path> --file <file> [outline-options]
+loc --agent:read --root <path> --file <file> [read-options]
+loc --agent:scope --root <path> --scope-id <scope-id> [read-options]
+loc --agent:check --root <path> [check-options]
+loc --agent:complete --partial <text> --root <path> [complete-options]
+loc --agent:index --root <path> [index-options]
 loc --agent:quit [--json]
 loc --agent:help
+```
+
+Agent rules:
+
+- No command accepts an optional positional root.
+- No command infers root from a search term or path argument.
+- `--root` is required for all project-scoped agent commands except `help` and `quit`.
+- `--path` is project-relative.
+- `--file` is project-relative.
+- Path normalization must reject `..` escapes outside `--root`.
+- Multiple query terms are represented by repeated `--term` flags or a `--terms-file`.
+
+Query options:
+
+```text
+--kind auto|function|variable|class|text
+--role all|definition|assignment|read
+--case-sensitive
+--context-before N
+--context-after N
+--limit N
+--max-tokens N
+--max-bytes N
+--max-files-per-symbol N
+--max-positions-per-file N
+--json
+```
+
+Ls/tree options:
+
+```text
+--depth N
+--pattern <glob>
+--dirs-only
+--files-only
+--flat
+--json
+```
+
+Read options:
+
+```text
+--lines A:B
+--bytes A:B
+--max-tokens N
+--max-bytes N
+--json
+```
+
+Check options:
+
+```text
+--index-age
+--stats
+--service-status
+--json
+```
+
+Complete options:
+
+```text
+--kind symbol|file|scope|auto
+--limit N
+--json
+```
+
+Index options:
+
+```text
+--full|--incremental
+--wait
+--json
+```
+
+Examples:
+
+```text
+loc --agent:query --term ApplyPatch --root . --kind symbol --json
+loc --agent:query --term ApplyPatch --term RunBatch --root . --json
+loc --agent:ls --root . --path src --depth 2 --pattern "*.cpp" --json
+loc --agent:read --root . --file src/app.cpp --lines 80:140 --json
+loc --agent:check --root . --stats --service-status --json
 ```
 
 Top-level subcommands such as `loc query`, `loc read`, or `loc outline` may exist as compatibility aliases, but docs and tests should treat `--agent:<cmd>` as the canonical agent API.

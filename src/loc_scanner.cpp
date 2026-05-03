@@ -21,11 +21,6 @@ namespace loc {
 
 namespace {
 
-constexpr uint32_t kKindFunction = 1;  // bit 0
-constexpr uint32_t kKindVariable = 2;  // bit 1
-constexpr uint32_t kKindClass = 4;     // bit 2
-constexpr uint32_t kKindOther = 8;     // bit 3
-
 void AddSymbol(ScannedFile& file, const std::string& text, uint32_t kind_mask,
                uint32_t line, uint32_t column, uint64_t byte_offset) {
   if (text.empty()) return;

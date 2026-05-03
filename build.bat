@@ -94,7 +94,7 @@ echo Building %TARGET%...
 setlocal enabledelayedexpansion
 set SOURCES=%SRC%
 for %%f in (src\*.cpp) do set SOURCES=!SOURCES! %%f
-cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:%TARGET% !SOURCES!
+cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:%TARGET% /I..\shared !SOURCES! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
 
 if errorlevel 1 goto :error
 
@@ -105,7 +105,7 @@ echo.
 echo Building loc_service.exe...
 set SOURCES_SVC=loc_service.cpp
 for %%f in (src\*.cpp) do set SOURCES_SVC=!SOURCES_SVC! %%f
-cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:loc_service.exe !SOURCES_SVC!
+cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:loc_service.exe /I..\shared !SOURCES_SVC! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
 
 if errorlevel 1 goto :error
 
@@ -113,7 +113,53 @@ echo.
 echo Build successful: loc_service.exe
 echo.
 
+:: -------------------------------------------------------------------
+:: Test executables
+:: -------------------------------------------------------------------
+
+echo Building test executables...
+echo.
+
+call :build_test test_phase1.exe "tests\test_phase1.cpp src\loc_arena.cpp src\loc_index.cpp src\loc_persist.cpp src\loc_platform.cpp"
+call :build_test test_phase2.exe "tests\test_phase2.cpp src\loc_scanner.cpp src\loc_builder.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+call :build_test test_phase3.exe "tests\test_phase3.cpp src\loc_agent.cpp src\loc_ipc.cpp src\loc_service_runtime.cpp src\loc_json.cpp src\loc_watcher.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+call :build_test test_phase4.exe "tests\test_phase4.cpp src\loc_ipc.cpp src\loc_service_runtime.cpp src\loc_json.cpp src\loc_watcher.cpp src\loc_agent.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+call :build_test test_phase5.exe "tests\test_phase5.cpp src\loc_watcher.cpp src\loc_service_runtime.cpp src\loc_json.cpp src\loc_ipc.cpp src\loc_agent.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+call :build_test test_phase6.exe "tests\test_phase6.cpp src\loc_agent.cpp src\loc_ipc.cpp src\loc_service_runtime.cpp src\loc_json.cpp src\loc_watcher.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+call :build_test loc_service_race_tester.exe "tests\loc_service_race_tester.cpp src\loc_agent.cpp src\loc_ipc.cpp src\loc_service_runtime.cpp src\loc_json.cpp src\loc_watcher.cpp src\loc_builder.cpp src\loc_scanner.cpp src\loc_manifest.cpp src\loc_persist.cpp src\loc_index.cpp src\loc_arena.cpp src\loc_platform.cpp tests\test_util.cpp"
+
+echo.
+echo All test builds complete.
+echo.
+
 goto :end
+
+:build_test
+set "EXE_NAME=%~1"
+set "SRC_LIST=%~2"
+set "BUILD_NEEDED="
+
+if not exist "tests\%EXE_NAME%" (
+    set BUILD_NEEDED=1
+) else (
+    for %%f in (%SRC_LIST%) do (
+        if not defined BUILD_NEEDED (
+            powershell -NoProfile -Command "try { $src = Get-Item '%%f' -ErrorAction Stop; $exe = Get-Item 'tests\%EXE_NAME%' -ErrorAction Stop; if ($src.LastWriteTime -gt $exe.LastWriteTime) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+            if !errorlevel! == 0 set BUILD_NEEDED=1
+        )
+    )
+)
+
+if defined BUILD_NEEDED (
+    echo Building tests\%EXE_NAME%...
+    if not exist tests\obj mkdir tests\obj
+    cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:tests\%EXE_NAME% /Fo:tests\obj\ /I..\shared %SRC_LIST% ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
+    if errorlevel 1 goto :error
+    echo Build successful: tests\%EXE_NAME%
+) else (
+    echo tests\%EXE_NAME% is up to date.
+)
+goto :eof
 
 :error
 echo.

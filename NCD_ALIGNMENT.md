@@ -73,8 +73,10 @@ LOC should keep code inspection similarly concise:
 ```text
 loc "ApplyPatch"
 loc "TODO|FIXME" -b2 -a2
-loc "class.*Widget" function
-loc . /summary
+loc "class.*Widget" --scope function
+loc --summary
+loc --tree
+loc --count src
 loc -r
 loc -c
 loc -v

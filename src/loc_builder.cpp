@@ -4,11 +4,13 @@
 #include "loc_index.h"
 #include "loc_manifest.h"
 #include "loc_persist.h"
+#include "loc_platform.h"
 #include "loc_scanner.h"
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 namespace loc {
 
@@ -70,61 +72,140 @@ BuildResult IndexBuilder::BuildFull() {
           build_start.time_since_epoch())
           .count());
 
+  // -----------------------------------------------------------------
+  // Item 3: Assign file IDs once, before indexing, for ALL files.
+  // -----------------------------------------------------------------
+  FileId next_file_id = 1;
+  for (auto& file : files) {
+    file.file_id = next_file_id++;
+  }
+
   ArenaAllocator arena;
   StringPool pool(arena);
   SymbolIndex index(arena);
 
-  FileId next_file_id = 1;
+  // -----------------------------------------------------------------
+  // Item 2: Aggregate postings per (symbol, file).
+  // -----------------------------------------------------------------
+  struct OccurrenceKey {
+    std::string symbol_text;
+    FileId file_id;
+    bool operator<(const OccurrenceKey& other) const {
+      if (symbol_text != other.symbol_text) return symbol_text < other.symbol_text;
+      return file_id < other.file_id;
+    }
+  };
+  std::map<OccurrenceKey, std::vector<Position>> occurrence_map;
+  std::map<std::string, uint32_t> symbol_kind_map;
+
   for (const auto& file : files) {
     if (file.file_status != FileStatus::kIndexed) {
       continue;
     }
-    FileId file_id = next_file_id++;
-
     for (const auto& symbol : file.symbols) {
-      StringId sid = pool.Intern(symbol.text);
-      SymbolId sym = index.FindSymbol(sid);
-      if (sym == 0) {
-        sym = index.AddSymbol(sid, symbol.kind_mask);
-      }
-      std::vector<Position> positions;
+      OccurrenceKey key{symbol.text, file.file_id};
       Position pos = {};
       pos.line = symbol.line;
       pos.character = symbol.column;
       pos.byte_offset = symbol.byte_offset;
-      positions.push_back(pos);
-
-      std::vector<ScopeRef> scope_refs;
-      index.AddPosting(sym, file_id, positions, scope_refs);
+      occurrence_map[key].push_back(pos);
+      symbol_kind_map[symbol.text] |= symbol.kind_mask;
     }
+  }
+
+  // Add aggregated postings to the index.
+  for (auto& entry : occurrence_map) {
+    StringId sid = pool.Intern(entry.first.symbol_text);
+    SymbolId sym = index.FindSymbol(sid);
+    if (sym == 0) {
+      uint32_t kind_mask = 0;
+      auto it = symbol_kind_map.find(entry.first.symbol_text);
+      if (it != symbol_kind_map.end()) kind_mask = it->second;
+      sym = index.AddSymbol(sid, kind_mask);
+    }
+    auto& positions = entry.second;
+    std::sort(positions.begin(), positions.end(),
+              [](const Position& a, const Position& b) {
+                if (a.line != b.line) return a.line < b.line;
+                if (a.character != b.character) return a.character < b.character;
+                return a.byte_offset < b.byte_offset;
+              });
+    std::vector<ScopeRef> scope_refs;
+    index.AddPosting(sym, entry.first.file_id, positions, scope_refs);
   }
 
   index.Finalize(pool);
 
+  // -----------------------------------------------------------------
+  // Item 4: Crash-safe persistence (temp file + atomic rename).
+  // -----------------------------------------------------------------
   std::string index_path = (loc_dir / kIndexFileName).string();
   std::string files_path = (loc_dir / kFilesFileName).string();
   std::string lineidx_path = (loc_dir / kLineIdxFileName).string();
   std::string manifest_path = (loc_dir / kManifestFileName).string();
 
-  if (!IndexSerializer::WriteIndex(index_path, index, pool)) {
+  std::string index_temp = index_path + ".tmp";
+  std::string files_temp = files_path + ".tmp";
+  std::string lineidx_temp = lineidx_path + ".tmp";
+  std::string manifest_temp = manifest_path + ".tmp";
+
+  if (!IndexSerializer::WriteIndex(index_temp, index, pool)) {
     result.error_message = "Failed to write index-v1.bin.";
     return result;
   }
 
-  if (!WriteFilesTable(files_path, files)) {
+  if (!WriteFilesTable(files_temp, files)) {
     result.error_message = "Failed to write files-v1.bin.";
     return result;
   }
 
-  if (!WriteLineIndex(lineidx_path, files)) {
+  if (!WriteLineIndex(lineidx_temp, files)) {
     result.error_message = "Failed to write lineidx-v1.bin.";
     return result;
   }
 
-  ManifestSummary manifest = BuildManifest(files, errors, build_time_ns);
+  // Compute CRC64 checksums for manifest.
+  auto ComputeFileCrc64 = [](const std::string& path) -> uint64_t {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return 0;
+    file.seekg(0, std::ios::end);
+    size_t size = static_cast<size_t>(file.tellg());
+    file.seekg(0, std::ios::beg);
+    if (size == 0) return 0;
+    std::vector<char> buffer(size);
+    file.read(buffer.data(), static_cast<std::streamsize>(size));
+    if (!file) return 0;
+    return ComputeCrc64(buffer.data(), size);
+  };
 
-  if (!WriteManifest(manifest_path, manifest)) {
+  uint64_t index_checksum = ComputeFileCrc64(index_temp);
+  uint64_t files_checksum = ComputeFileCrc64(files_temp);
+  uint64_t lineidx_checksum = ComputeFileCrc64(lineidx_temp);
+
+  ManifestSummary manifest = BuildManifest(files, errors, build_time_ns,
+                                           index_checksum, files_checksum,
+                                           lineidx_checksum);
+
+  if (!WriteManifest(manifest_temp, manifest)) {
     result.error_message = "Failed to write manifest.json.";
+    return result;
+  }
+
+  // Atomically publish all artifacts (manifest LAST).
+  if (!AtomicReplaceFile(index_temp, index_path)) {
+    result.error_message = "Failed to publish index-v1.bin.";
+    return result;
+  }
+  if (!AtomicReplaceFile(files_temp, files_path)) {
+    result.error_message = "Failed to publish files-v1.bin.";
+    return result;
+  }
+  if (!AtomicReplaceFile(lineidx_temp, lineidx_path)) {
+    result.error_message = "Failed to publish lineidx-v1.bin.";
+    return result;
+  }
+  if (!AtomicReplaceFile(manifest_temp, manifest_path)) {
+    result.error_message = "Failed to publish manifest.json.";
     return result;
   }
 
@@ -172,10 +253,9 @@ bool IndexBuilder::WriteFilesTable(const std::string& path,
 
   std::vector<FileEntry> entries;
   entries.reserve(files.size());
-  FileId file_id = 1;
   for (const auto& f : files) {
     FileEntry entry = {};
-    entry.file_id = file_id++;
+    entry.file_id = f.file_id;
     entry.uri_offset = static_cast<uint32_t>(string_blob.size());
     entry.uri_length = static_cast<uint32_t>(f.relative_path.size());
     string_blob.append(f.relative_path);
@@ -275,9 +355,14 @@ bool IndexBuilder::WriteLineIndex(const std::string& path,
 
 ManifestSummary IndexBuilder::BuildManifest(
     const std::vector<ScannedFile>& files,
-    const std::vector<std::string>& errors, uint64_t build_time_ns) {
+    const std::vector<std::string>& errors, uint64_t build_time_ns,
+    uint64_t index_checksum, uint64_t files_checksum,
+    uint64_t lineidx_checksum) {
   (void)errors;
   ManifestSummary manifest;
+  manifest.index_checksum = index_checksum;
+  manifest.files_checksum = files_checksum;
+  manifest.lineidx_checksum = lineidx_checksum;
   manifest.schema_version_major = kLocSchemaVersionMajor;
   manifest.schema_version_minor = kLocSchemaVersionMinor;
   manifest.index_build_time_ns = build_time_ns;

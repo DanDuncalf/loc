@@ -1,5 +1,6 @@
 #include "loc_manifest.h"
 
+#include <cstdio>
 #include <fstream>
 
 namespace loc {
@@ -74,6 +75,13 @@ void JsonWriter::BeginObject() {
   ++indent_;
 }
 
+void JsonWriter::BeginObject(const char* key) {
+  WriteComma();
+  oss_ << '"' << key << "\":{";
+  first_in_container_ = true;
+  ++indent_;
+}
+
 void JsonWriter::EndObject() {
   --indent_;
   oss_ << '}';
@@ -93,15 +101,37 @@ void JsonWriter::EndArray() {
   first_in_container_ = false;
 }
 
+namespace {
+
+void AppendJsonEscapedString(std::ostream& os, const char* value) {
+  for (const char* p = value; *p; ++p) {
+    unsigned char c = static_cast<unsigned char>(*p);
+    switch (c) {
+      case '"':  os << "\\\""; break;
+      case '\\': os << "\\\\"; break;
+      case '\b': os << "\\b";  break;
+      case '\f': os << "\\f";  break;
+      case '\n': os << "\\n";  break;
+      case '\r': os << "\\r";  break;
+      case '\t': os << "\\t";  break;
+      default:
+        if (c < 0x20) {
+          char buf[7];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          os << buf;
+        } else {
+          os << static_cast<char>(c);
+        }
+    }
+  }
+}
+
+}  // namespace
+
 void JsonWriter::WriteKeyValue(const char* key, const char* value) {
   WriteComma();
   oss_ << '"' << key << "\":\"";
-  for (const char* p = value; *p; ++p) {
-    if (*p == '"' || *p == '\\') {
-      oss_ << '\\';
-    }
-    oss_ << *p;
-  }
+  AppendJsonEscapedString(oss_, value);
   oss_ << '"';
 }
 
