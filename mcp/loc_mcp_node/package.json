@@ -1,0 +1,39 @@
+{
+  "name": "loc-mcp",
+  "version": "0.1.0",
+  "description": "MCP (Model Context Protocol) server for LOC codebase access",
+  "license": "MIT",
+  "author": "LOC Contributors",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "loc-mcp": "src/index.js"
+  },
+  "files": [
+    "src/"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "loc",
+    "codebase",
+    "agent",
+    "model-context-protocol"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/loc"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

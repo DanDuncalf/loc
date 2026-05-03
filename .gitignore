@@ -1,8 +1,19 @@
-# Build artifacts
+# Build artifacts (Windows)
 *.exe
 *.obj
 *.pdb
 *.ilk
+*.exp
+*.lib
+
+# Build artifacts (Linux/WSL)
+*.o
+*.so
+*.a
+
+# Build output directories
+build/
+dist/
 
 # LOC index directories
 .LOC/
@@ -10,7 +21,29 @@
 # Debug/temp files
 debug_*
 test_temp*
+test.results
+
+# Test object files
+tests/obj/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Node.js
+node_modules/
+*.tgz
 
 # IDE
 .vs/
 *.vcxproj*
+.idea/
+*.swp
+*.swo
+
+# Environment files
+.env
+.venv/
+venv/

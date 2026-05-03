@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/specification/main/schema/2025-03-26/schema.json",
+  "mcpServers": {
+    "loc-python": {
+      "description": "LOC codebase access via Python MCP server",
+      "command": "loc-mcp",
+      "args": [],
+      "env": {
+        "LOC_BINARY": "",
+        "LOC_ROOT": ""
+      }
+    },
+    "loc-node": {
+      "description": "LOC codebase access via Node.js MCP server",
+      "command": "node",
+      "args": ["path/to/mcp/loc_mcp_node/src/index.js"],
+      "env": {
+        "LOC_BINARY": "",
+        "LOC_ROOT": ""
+      }
+    }
+  }
+}

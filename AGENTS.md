@@ -118,17 +118,17 @@ Never make an incompatible on-disk change without updating `LOC_SPEC.md` and tes
 
 ## Agent CLI Contract
 
-Canonical agent mode uses NCD style:
+Canonical agent mode uses NCD style with strict flag-based grammar:
 
 ```text
-loc --agent:query <term> [--kind symbol|text|file|auto] [--json]
-loc --agent:ls <path> [--depth N] [--pattern <glob>] [--json]
-loc --agent:tree <path> [--depth N] [--json]
-loc --agent:outline <file> [--json]
-loc --agent:read <file> [--lines A:B|--bytes A:B] [--json]
-loc --agent:scope <scope-id> [--json]
-loc --agent:check <path>|--index-age|--stats|--service-status [--json]
-loc --agent:complete <partial> [--limit N] [--json]
+loc --agent:query --term <term> --root <path> [--kind symbol|text|file|auto] [--json]
+loc --agent:ls --root <path> [--path <path>] [--depth N] [--pattern <glob>] [--json]
+loc --agent:tree --root <path> [--path <path>] [--depth N] [--json]
+loc --agent:outline --root <path> --file <file> [--json]
+loc --agent:read --root <path> --file <file> [--lines A:B|--bytes A:B] [--json]
+loc --agent:scope --root <path> --scope-id <scope-id> [--json]
+loc --agent:check --root <path> [--index-age|--stats|--service-status] [--json]
+loc --agent:complete --partial <partial> --root <path> [--limit N] [--json]
 loc --agent:help
 ```
 
@@ -172,3 +172,65 @@ Before finalizing a change, run the most relevant available tests. If a test can
 
 When blocked, update the plan with the blocker, options, and recommended next step rather than guessing.
 
+
+## Build System (`build_system.py`)
+
+The project has a unified Python-based build system that works on both
+Windows and WSL/Linux.
+
+### Quick Start
+
+```bash
+# Windows (detected automatically)
+python build_system.py build
+
+# WSL/Linux (detected automatically)
+python build_system.py build
+
+# Full cycle: build → test → package
+python build_system.py
+```
+
+### Commands
+
+| Command | Description |
+|---------|-------------|
+| `build`   | Compile LOC binaries (loc, loc_service) and test executables |
+| `test`    | Build + run all test phases (phase1 through phase6) |
+| `package` | Build + test + create release archive with MCP servers |
+| `install` | Package and install to a target directory |
+| `clean`   | Remove build artifacts |
+| `uninstall` | Remove installed files |
+| `all`     | Full cycle: clean → build → test → package (default) |
+
+### Cross-Platform Flags
+
+| Flag | Description |
+|------|-------------|
+| `--wsl`     | Force WSL/Linux build |
+| `--windows` | Force Windows build |
+| `--prefix DIR` | Install prefix (e.g., `~/Tools/loc` or `/usr/local`) |
+| `--skip-tests` | Skip test execution |
+| `--skip-mcp`   | Skip MCP server packaging |
+| `--mcp-only`   | Only build/install MCP server components |
+| `--debug`    | Build with debug flags |
+| `--tsan`     | Build with ThreadSanitizer (WSL/Linux only) |
+| `--json`     | Output build results as JSON |
+| `--verbose`  | Verbose build output |
+
+### Platform Notes
+
+- **Windows**: Uses MSVC via `build.bat` (existing). Detects Visual Studio
+  installation automatically via `vswhere.exe`.
+- **WSL/Linux**: Uses GCC/Clang via `Makefile` (new). Requires
+  `build-essential` (apt) or equivalent.
+
+### MCP Server Packaging
+
+When `--skip-mcp` is not set, the build system also packages:
+
+- `mcp/loc_mcp_python/` → pip-installable Python MCP server (`loc-mcp`)
+- `mcp/loc_mcp_node/` → npm-installable Node.js MCP server (`loc-mcp`)
+
+Both servers wrap LOC's `--agent:*` commands as MCP tools for AI agents.
+See `mcp/README.md` for details.

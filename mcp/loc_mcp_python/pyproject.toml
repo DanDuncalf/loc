@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loc-mcp"
+version = "0.1.0"
+description = "MCP (Model Context Protocol) server for LOC codebase access"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+    {name = "LOC Contributors"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Code Browsers",
+]
+dependencies = [
+    "mcp>=1.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/your-org/loc"
+
+[project.scripts]
+loc-mcp = "loc_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
