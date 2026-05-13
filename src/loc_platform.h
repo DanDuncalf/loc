@@ -23,4 +23,13 @@ bool AtomicReplaceFile(const std::string& temp_path,
 bool CheckedMulSize(size_t a, size_t b, size_t& out);
 bool CheckedAddSize(size_t a, size_t b, size_t& out);
 
+// -------------------------------------------------------------------
+// Cross-platform file metadata
+// Returns false on failure.  out_size_bytes and out_mtime_ns are
+// untouched on failure.
+// -------------------------------------------------------------------
+bool StatFile(const std::string& path,
+              uint64_t& out_size_bytes,
+              uint64_t& out_mtime_ns);
+
 }  // namespace loc

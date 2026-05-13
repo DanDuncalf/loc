@@ -1,5 +1,6 @@
 #include "loc_agent.h"
 
+#include "loc/format_constants.h"
 #include "loc_arena.h"
 #include "loc_builder.h"
 #include "loc_index.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -75,8 +77,10 @@ bool IsValidVerificationPolicy(const std::string& s) {
 
 bool TryParseUint32(const char* str, uint32_t& out) {
   char* end = nullptr;
+  errno = 0;
   unsigned long val = std::strtoul(str, &end, 10);
   if (end == str || *end != '\0') return false;
+  if (errno == ERANGE || val > std::numeric_limits<uint32_t>::max()) return false;
   out = static_cast<uint32_t>(val);
   return true;
 }
@@ -346,7 +350,7 @@ bool LoadFilesTable(const std::string& path,
 
   Header header = {};
   file.read(reinterpret_cast<char*>(&header), sizeof(header));
-  if (!file || header.magic != 0x46494C45) return false;
+  if (!file || header.magic != kFilesMagicValue) return false;
 
   out_entries.resize(header.file_count);
   if (header.file_count > 0) {
@@ -621,14 +625,6 @@ bool GlobMatch(const std::string& pattern, const std::string& text) {
 // -------------------------------------------------------------------
 // Path and security helpers
 // -------------------------------------------------------------------
-
-std::string NormalizePathForComparison(const std::string& path) {
-  try {
-    return fs::path(path).lexically_normal().generic_string();
-  } catch (...) {
-    return path;
-  }
-}
 
 bool ValidatePathContained(const std::string& root, const std::string& user_path) {
   try {
@@ -1497,7 +1493,10 @@ int RunRead(const AgentRequest& request) {
     if (max_bytes != std::numeric_limits<uint32_t>::max())
       effective_limit = max_bytes;
     if (max_tokens != std::numeric_limits<uint32_t>::max()) {
-      uint32_t token_bytes = max_tokens * 4;
+      uint32_t token_bytes = std::numeric_limits<uint32_t>::max();
+      if (max_tokens <= std::numeric_limits<uint32_t>::max() / 4) {
+        token_bytes = max_tokens * 4;
+      }
       if (token_bytes < effective_limit) effective_limit = token_bytes;
     }
     if (effective_limit != std::numeric_limits<uint32_t>::max() &&
@@ -1724,7 +1723,10 @@ int RunScope(const AgentRequest& request) {
     if (max_bytes != std::numeric_limits<uint32_t>::max())
       effective_limit = max_bytes;
     if (max_tokens != std::numeric_limits<uint32_t>::max()) {
-      uint32_t token_bytes = max_tokens * 4;
+      uint32_t token_bytes = std::numeric_limits<uint32_t>::max();
+      if (max_tokens <= std::numeric_limits<uint32_t>::max() / 4) {
+        token_bytes = max_tokens * 4;
+      }
       if (token_bytes < effective_limit) effective_limit = token_bytes;
     }
     if (effective_limit != std::numeric_limits<uint32_t>::max() &&
@@ -2117,16 +2119,6 @@ int RunQuit(const AgentRequest& request) {
                    "quit is only available in service mode.");
   } else {
     std::cout << "quit is only available in service mode.\n";
-  }
-  return 1;
-}
-
-int RunStub(const AgentRequest& request, const char* name) {
-  if (request.json) {
-    WriteErrorJson(std::cout, "not_implemented",
-                   (std::string(name) + " is not implemented.").c_str());
-  } else {
-    std::cout << name << " is not implemented.\n";
   }
   return 1;
 }

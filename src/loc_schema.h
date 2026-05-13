@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loc/format_constants.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -133,10 +135,7 @@ static_assert(sizeof(LineIndexEntry) == 8, "LineIndexEntry size mismatch");
 // -------------------------------------------------------------------
 // Manifest constants and summary (Section 5.1)
 // -------------------------------------------------------------------
-constexpr char kManifestFileName[] = "manifest.json";
-constexpr char kIndexFileName[] = "index-v1.bin";
-constexpr char kFilesFileName[] = "files-v1.bin";
-constexpr char kLineIdxFileName[] = "lineidx-v1.bin";
+// File name constants are defined in loc/format_constants.h.
 
 // Per-language extraction mode summary entry.
 struct LanguageExtractionSummary {

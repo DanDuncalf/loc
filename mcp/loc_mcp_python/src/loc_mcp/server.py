@@ -100,8 +100,9 @@ def call_loc(args: list[str], timeout: int = 30) -> dict[str, Any]:
     binary = find_loc_binary()
     root = get_loc_root()
 
-    cmd = [binary, f"--root={root}"]
+    cmd = [binary]
     cmd.extend(args)
+    cmd.extend(["--root", root])
 
     try:
         result = subprocess.run(
@@ -357,7 +358,7 @@ def handle_query(arguments: dict) -> str:
     limit = arguments.get("limit", 20)
     use_json = arguments.get("json", True)
 
-    args = ["--agent:query", f"--term={term}", f"--kind={kind}", f"--limit={limit}"]
+    args = ["--agent:query", "--term", term, "--kind", kind, "--limit", str(limit)]
     if use_json:
         args.append("--json")
 
@@ -369,9 +370,9 @@ def handle_ls(arguments: dict) -> str:
     path = arguments.get("path", ".")
     depth = arguments.get("depth", 1)
 
-    args = ["--agent:ls", f"--path={path}", f"--depth={depth}", "--json"]
+    args = ["--agent:ls", "--path", path, "--depth", str(depth), "--json"]
     if "pattern" in arguments:
-        args.append(f"--pattern={arguments['pattern']}")
+        args.extend(["--pattern", arguments["pattern"]])
 
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
@@ -382,7 +383,7 @@ def handle_tree(arguments: dict) -> str:
     depth = arguments.get("depth", 3)
     use_json = arguments.get("json", True)
 
-    args = ["--agent:tree", f"--path={path}", f"--depth={depth}"]
+    args = ["--agent:tree", "--path", path, "--depth", str(depth)]
     if use_json:
         args.append("--json")
 
@@ -392,7 +393,7 @@ def handle_tree(arguments: dict) -> str:
 
 def handle_outline(arguments: dict) -> str:
     file_path = arguments["file"]
-    args = ["--agent:outline", f"--file={file_path}", "--json"]
+    args = ["--agent:outline", "--file", file_path, "--json"]
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
 
@@ -401,9 +402,9 @@ def handle_read(arguments: dict) -> str:
     file_path = arguments["file"]
     max_tokens = arguments.get("max_tokens", 1200)
 
-    args = ["--agent:read", f"--file={file_path}", f"--max-tokens={max_tokens}"]
+    args = ["--agent:read", "--file", file_path, "--max-tokens", str(max_tokens)]
     if "lines" in arguments:
-        args.append(f"--lines={arguments['lines']}")
+        args.extend(["--lines", arguments["lines"]])
 
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
@@ -413,14 +414,14 @@ def handle_scope(arguments: dict) -> str:
     scope_id = arguments["scope_id"]
     max_tokens = arguments.get("max_tokens", 1200)
 
-    args = ["--agent:scope", f"--scope-id={scope_id}", f"--max-tokens={max_tokens}"]
+    args = ["--agent:scope", "--scope-id", scope_id, "--max-tokens", str(max_tokens)]
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
 
 
 def handle_check(arguments: dict) -> str:
     check_type = arguments.get("check_type", "service-status")
-    args = ["--agent:check", f"--{check_type}"]
+    args = ["--agent:check", f"--{check_type}", "--json"]
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
 
@@ -428,14 +429,14 @@ def handle_check(arguments: dict) -> str:
 def handle_complete(arguments: dict) -> str:
     partial = arguments["partial"]
     limit = arguments.get("limit", 20)
-    args = ["--agent:complete", f"{partial}", f"--limit={limit}"]
+    args = ["--agent:complete", "--partial", partial, "--limit", str(limit)]
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
 
 
 def handle_index(arguments: dict) -> str:
     action = arguments.get("action", "build")
-    args = ["--agent:check", "--stats", "--service-status", "--json"]
+    args = ["--agent:index", "--json"]
     result = call_loc(args)
     return json.dumps(result, indent=2) if isinstance(result, dict) else str(result)
 

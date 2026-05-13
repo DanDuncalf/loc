@@ -94,7 +94,7 @@ echo Building %TARGET%...
 setlocal enabledelayedexpansion
 set SOURCES=%SRC%
 for %%f in (src\*.cpp) do set SOURCES=!SOURCES! %%f
-cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:%TARGET% /I..\shared !SOURCES! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
+cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:%TARGET% /Iinclude /I..\shared !SOURCES! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
 
 if errorlevel 1 goto :error
 
@@ -105,7 +105,7 @@ echo.
 echo Building loc_service.exe...
 set SOURCES_SVC=loc_service.cpp
 for %%f in (src\*.cpp) do set SOURCES_SVC=!SOURCES_SVC! %%f
-cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:loc_service.exe /I..\shared !SOURCES_SVC! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
+cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:loc_service.exe /Iinclude /I..\shared !SOURCES_SVC! ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
 
 if errorlevel 1 goto :error
 
@@ -153,7 +153,7 @@ if not exist "tests\%EXE_NAME%" (
 if defined BUILD_NEEDED (
     echo Building tests\%EXE_NAME%...
     if not exist tests\obj mkdir tests\obj
-    cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:tests\%EXE_NAME% /Fo:tests\obj\ /I..\shared %SRC_LIST% ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
+    cl /nologo /W3 /O2 /EHsc /std:c++17 /Fe:tests\%EXE_NAME% /Fo:tests\obj\ /Iinclude /I..\shared %SRC_LIST% ..\shared\platform.c ..\shared\strbuilder.c ..\shared\common.c
     if errorlevel 1 goto :error
     echo Build successful: tests\%EXE_NAME%
 ) else (

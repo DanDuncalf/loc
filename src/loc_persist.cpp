@@ -1,5 +1,6 @@
 #include "loc_persist.h"
 
+#include "loc/format_constants.h"
 #include "loc_platform.h"
 
 #include <algorithm>
@@ -22,7 +23,7 @@ bool IndexSerializer::WriteIndex(const std::string& path,
   auto pool_form = pool.GetSerializedForm();
 
   IndexHeader header = {};
-  header.magic = 0x49434F4C;
+  header.magic = kIndexMagicValue;
   header.version_major = kLocSchemaVersionMajor;
   header.version_minor = kLocSchemaVersionMinor;
   header.symbol_count = index.SymbolCount();
@@ -128,7 +129,7 @@ LoadStatus IndexSerializer::ReadIndex(const std::string& path,
     return LoadStatus::kReadError;
   }
 
-  if (header.magic != 0x49434F4C) {
+  if (header.magic != kIndexMagicValue) {
     return LoadStatus::kBadMagic;
   }
   if (header.version_major != kLocSchemaVersionMajor) {

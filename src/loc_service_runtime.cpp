@@ -1,5 +1,6 @@
 #include "loc_service.h"
 
+#include "loc/format_constants.h"
 #include "loc_agent.h"
 #include "loc_builder.h"
 #include "loc_ipc.h"
@@ -66,7 +67,7 @@ bool LoadFilesTable(const std::string& path,
 
   Header header = {};
   file.read(reinterpret_cast<char*>(&header), sizeof(header));
-  if (!file || header.magic != 0x46494C45) return false;
+  if (!file || header.magic != kFilesMagicValue) return false;
 
   out_entries.resize(header.file_count);
   if (header.file_count > 0) {
@@ -94,40 +95,6 @@ bool LoadFilesTable(const std::string& path,
 // -------------------------------------------------------------------
 // JSON request helpers using the bounded JsonParser
 // -------------------------------------------------------------------
-
-static bool ExtractPayloadRaw(const std::string& json, std::string& out) {
-  // Find the raw "payload" object substring by brace matching.
-  size_t pos = json.find("\"payload\"");
-  if (pos == std::string::npos) return false;
-  pos = json.find(':', pos);
-  if (pos == std::string::npos) return false;
-  ++pos;
-  while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                               json[pos] == '\n' || json[pos] == '\r')) {
-    ++pos;
-  }
-  if (pos >= json.size() || json[pos] != '{') return false;
-  size_t start = pos;
-  size_t depth = 1;
-  ++pos;
-  while (pos < json.size() && depth > 0) {
-    char c = json[pos];
-    if (c == '"') {
-      ++pos;
-      while (pos < json.size() && json[pos] != '"') {
-        if (json[pos] == '\\' && pos + 1 < json.size()) ++pos;
-        ++pos;
-      }
-      if (pos < json.size()) ++pos;
-    } else {
-      if (c == '{') ++depth;
-      else if (c == '}') --depth;
-      ++pos;
-    }
-  }
-  out = json.substr(start, pos - start);
-  return true;
-}
 
 }  // namespace
 
@@ -293,10 +260,6 @@ int ServiceRuntime::HandleRequest(const std::string& request_json,
            "\"message\":\"Unknown command\"}\n";
     return 1;
   }
-
-  // Extract payload as raw substring for legacy symbol lookup fallback.
-  std::string payload_raw;
-  ExtractPayloadRaw(request_json, payload_raw);
 
   const JsonNode* payload_node = doc.Get("payload");
 

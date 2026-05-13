@@ -20,17 +20,17 @@ namespace loc {
 // .LOC directory layout (LOC_SPEC.md s5)
 // ---------------------------------------------------------------------------
 
-inline constexpr std::string_view kLocDirName               = ".LOC";
-inline constexpr std::string_view kManifestFileName         = "manifest.json";
-inline constexpr std::string_view kIndexFileName            = "index-v1.bin";
-inline constexpr std::string_view kFilesFileName            = "files-v1.bin";
-inline constexpr std::string_view kLineIdxFileName          = "lineidx-v1.bin";
-inline constexpr std::string_view kServiceDirName           = "service";
-inline constexpr std::string_view kServiceLockFileName      = "lock";
-inline constexpr std::string_view kServiceEndpointFileName  = "endpoint.txt";
-inline constexpr std::string_view kServiceMetricsFileName   = "metrics.json";
-inline constexpr std::string_view kLogsDirName              = "logs";
-inline constexpr std::string_view kServiceLogFileName       = "loc-service.log";
+inline constexpr const char* kLocDirName               = ".LOC";
+inline constexpr const char* kManifestFileName         = "manifest.json";
+inline constexpr const char* kIndexFileName            = "index-v1.bin";
+inline constexpr const char* kFilesFileName            = "files-v1.bin";
+inline constexpr const char* kLineIdxFileName          = "lineidx-v1.bin";
+inline constexpr const char* kServiceDirName           = "service";
+inline constexpr const char* kServiceLockFileName      = "lock";
+inline constexpr const char* kServiceEndpointFileName  = "endpoint.txt";
+inline constexpr const char* kServiceMetricsFileName   = "metrics.json";
+inline constexpr const char* kLogsDirName              = "logs";
+inline constexpr const char* kServiceLogFileName       = "loc-service.log";
 
 // ---------------------------------------------------------------------------
 // Binary artifact magic tags and format versions
@@ -41,9 +41,11 @@ inline constexpr std::string_view kServiceLogFileName       = "loc-service.log";
 // or whose major version exceeds the loader's supported major.
 // ---------------------------------------------------------------------------
 
-inline constexpr char kIndexMagicBytes[4]   = {'L', 'O', 'C', '1'};
-inline constexpr char kFilesMagicBytes[4]   = {'L', 'O', 'C', 'F'};
-inline constexpr char kLineIdxMagicBytes[4] = {'L', 'O', 'C', 'L'};
+// Actual on-disk magic values (uint32_t little-endian in memory).
+// These must not change without a format version bump.
+inline constexpr uint32_t kIndexMagicValue   = 0x49434F4C;  // "LOCI"
+inline constexpr uint32_t kFilesMagicValue   = 0x46494C45;  // "ELIF" ('FILE' LE)
+inline constexpr uint32_t kLineIdxMagicValue = 0x4C494E45;  // "ENIL" ('LINE' LE)
 
 inline constexpr std::uint16_t kIndexFormatMajor   = 1;
 inline constexpr std::uint16_t kIndexFormatMinor   = 0;
@@ -118,7 +120,7 @@ inline constexpr std::uint32_t kWatcherDebounceMaxMs = 300;
 inline constexpr std::string_view kIpcProtocolVersion         = "1";
 inline constexpr std::string_view kIpcTransportLinuxName      = "unix-domain-socket";
 inline constexpr std::string_view kIpcTransportWindowsName    = "named-pipe";
-inline constexpr std::string_view kIpcWindowsPipePrefix       = "\\\\.\\pipe\\loc-service-";
+inline constexpr std::string_view kIpcWindowsPipePrefix       = "\\\\.\\pipe\\loc_";
 inline constexpr std::string_view kIpcLinuxSocketPrefix       = "/tmp/loc-service-";
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,7 @@
 #include "loc_scanner.h"
 
+#include "loc_platform.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -334,12 +336,13 @@ bool Scanner::ScanSingleFile(const std::string& absolute_path,
   out_file.relative_path = relative_path;
 
   // Get file metadata
-  struct __stat64 st;
-  if (_wstat64(fs::path(absolute_path).wstring().c_str(), &st) != 0) {
+  uint64_t size_bytes = 0;
+  uint64_t mtime_ns = 0;
+  if (!StatFile(absolute_path, size_bytes, mtime_ns)) {
     return false;
   }
-  out_file.size_bytes = static_cast<uint64_t>(st.st_size);
-  out_file.mtime_ns = static_cast<uint64_t>(st.st_mtime) * 1000000000ULL;
+  out_file.size_bytes = size_bytes;
+  out_file.mtime_ns = mtime_ns;
 
   // Detect language
   std::string ext = fs::path(absolute_path).extension().string();

@@ -15,7 +15,7 @@
 SHELL := /bin/bash
 
 CXX      ?= g++
-CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -pthread
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -pthread -Iinclude
 LDFLAGS  ?= -pthread
 
 SHARED_DIR := ../shared
@@ -87,17 +87,17 @@ loc_service: $(SVC_OBJS)
 # Pattern rules
 # ---------------------------------------------------------------------------
 %.o: %.cpp
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -c $< -o $@
 
 %.o: %.c
-	$(CC) $(CFLAGS) -I$(SHARED_DIR) -c $< -o $@
+	$(CC) $(CFLAGS) -Iinclude -I$(SHARED_DIR) -c $< -o $@
 
 $(SHARED_DIR)/%.o: $(SHARED_DIR)/%.c
-	$(CC) $(CFLAGS) -I$(SHARED_DIR) -c $< -o $@
+	$(CC) $(CFLAGS) -Iinclude -I$(SHARED_DIR) -c $< -o $@
 
 $(TEST_OBJDIR)/%.o: %.cpp
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -c $< -o $@
 
 # ---------------------------------------------------------------------------
 # Test executables
@@ -105,31 +105,31 @@ $(TEST_OBJDIR)/%.o: %.cpp
 .PHONY: test executables
 
 $(TEST_DIR)/test_phase1: $(PHASE1_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/test_phase2: $(PHASE2_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/test_phase3: $(PHASE3_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/test_phase4: $(PHASE4_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/test_phase5: $(PHASE5_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/test_phase6: $(PHASE6_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 $(TEST_DIR)/loc_service_race_tester: $(RACE_SRCS)
-	$(CXX) $(CXXFLAGS) -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -Iinclude -I$(SHARED_DIR) -o $@ $^ $(LDFLAGS)
 	@echo "Build successful: $@"
 
 # ---------------------------------------------------------------------------

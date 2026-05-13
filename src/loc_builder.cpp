@@ -1,5 +1,6 @@
 #include "loc_builder.h"
 
+#include "loc/format_constants.h"
 #include "loc_arena.h"
 #include "loc_index.h"
 #include "loc_manifest.h"
@@ -238,7 +239,7 @@ bool IndexBuilder::WriteFilesTable(const std::string& path,
   static_assert(sizeof(Header) == 32, "Header size mismatch");
 
   Header header = {};
-  header.magic = 0x46494C45;  // 'FILE'
+  header.magic = kFilesMagicValue;
   header.version_major = kLocSchemaVersionMajor;
   header.version_minor = kLocSchemaVersionMinor;
   header.file_count = files.size();
@@ -308,7 +309,7 @@ bool IndexBuilder::WriteLineIndex(const std::string& path,
   static_assert(sizeof(Header) == 32, "Header size mismatch");
 
   Header header = {};
-  header.magic = 0x4C494E45;  // 'LINE'
+  header.magic = kLineIdxMagicValue;
   header.version_major = kLocSchemaVersionMajor;
   header.version_minor = kLocSchemaVersionMinor;
   header.file_count = files.size();

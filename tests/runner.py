@@ -206,9 +206,6 @@ def main():
 
         cleanup_stale_state()
 
-        if args.wsl:
-            print("WSL tests: placeholder (not implemented)\n")
-
         return 1 if any_failed else 0
     finally:
         # Restore original temp environment.

@@ -105,7 +105,7 @@ function callLoc(args) {
   const binary = findLocBinary();
   const root = getLocRoot();
 
-  const cmdArgs = [`--root=${root}`, ...args];
+  const cmdArgs = [...args, "--root", root];
 
   try {
     const stdout = execFileSync(binary, cmdArgs, {
@@ -315,9 +315,9 @@ function buildLocArgs(name, args) {
     case "loc_query": {
       const a = [
         "--agent:query",
-        `--term=${args.term}`,
-        `--kind=${args.kind || "auto"}`,
-        `--limit=${args.limit || 20}`,
+        "--term", args.term,
+        "--kind", args.kind || "auto",
+        "--limit", String(args.limit || 20),
         "--json",
       ];
       return a;
@@ -325,39 +325,39 @@ function buildLocArgs(name, args) {
     case "loc_ls": {
       const a = [
         "--agent:ls",
-        `--path=${args.path || "."}`,
-        `--depth=${args.depth || 1}`,
+        "--path", args.path || ".",
+        "--depth", String(args.depth || 1),
         "--json",
       ];
-      if (args.pattern) a.push(`--pattern=${args.pattern}`);
+      if (args.pattern) a.push("--pattern", args.pattern);
       return a;
     }
     case "loc_tree": {
       return [
         "--agent:tree",
-        `--path=${args.path || "."}`,
-        `--depth=${args.depth || 3}`,
+        "--path", args.path || ".",
+        "--depth", String(args.depth || 3),
         "--json",
       ];
     }
     case "loc_outline": {
-      return ["--agent:outline", `--file=${args.file}`, "--json"];
+      return ["--agent:outline", "--file", args.file, "--json"];
     }
     case "loc_read": {
       const a = [
         "--agent:read",
-        `--file=${args.file}`,
-        `--max-tokens=${args.max_tokens || 1200}`,
+        "--file", args.file,
+        "--max-tokens", String(args.max_tokens || 1200),
         "--json",
       ];
-      if (args.lines) a.push(`--lines=${args.lines}`);
+      if (args.lines) a.push("--lines", args.lines);
       return a;
     }
     case "loc_scope": {
       return [
         "--agent:scope",
-        `--scope-id=${args.scope_id}`,
-        `--max-tokens=${args.max_tokens || 1200}`,
+        "--scope-id", args.scope_id,
+        "--max-tokens", String(args.max_tokens || 1200),
         "--json",
       ];
     }
@@ -368,13 +368,13 @@ function buildLocArgs(name, args) {
     case "loc_complete": {
       return [
         "--agent:complete",
-        `${args.partial}`,
-        `--limit=${args.limit || 20}`,
+        "--partial", args.partial,
+        "--limit", String(args.limit || 20),
         "--json",
       ];
     }
     case "loc_index": {
-      return ["--agent:check", "--stats", "--service-status", "--json"];
+      return ["--agent:index", "--json"];
     }
     default:
       throw new Error(`Unknown tool: ${name}`);

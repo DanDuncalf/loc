@@ -1,5 +1,7 @@
 #include "loc_ipc.h"
 
+#include "loc/format_constants.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <limits>
@@ -293,7 +295,11 @@ std::string DefaultEndpointForRoot(const std::string& root_path) {
   }
   uint64_t hash = ComputeFnv1aHash(abs);
   std::ostringstream oss;
-  oss << "\\\\.\\pipe\\loc_" << std::hex << hash;
+#ifdef _WIN32
+  oss << kIpcWindowsPipePrefix << std::hex << hash;
+#else
+  oss << kIpcLinuxSocketPrefix << std::hex << hash << ".sock";
+#endif
   return oss.str();
 }
 

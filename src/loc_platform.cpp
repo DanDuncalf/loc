@@ -8,7 +8,9 @@ extern "C" {
 #include "../shared/platform.h"
 }
 
+#include <filesystem>
 #include <limits>
+#include <sys/stat.h>
 
 namespace loc {
 
@@ -40,6 +42,25 @@ bool CheckedAddSize(size_t a, size_t b, size_t& out) {
     return false;
   }
   out = a + b;
+  return true;
+}
+
+bool StatFile(const std::string& path,
+              uint64_t& out_size_bytes,
+              uint64_t& out_mtime_ns) {
+#ifdef _WIN32
+  struct __stat64 st;
+  if (_wstat64(std::filesystem::path(path).wstring().c_str(), &st) != 0) {
+    return false;
+  }
+#else
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0) {
+    return false;
+  }
+#endif
+  out_size_bytes = static_cast<uint64_t>(st.st_size);
+  out_mtime_ns = static_cast<uint64_t>(st.st_mtime) * 1000000000ULL;
   return true;
 }
 
