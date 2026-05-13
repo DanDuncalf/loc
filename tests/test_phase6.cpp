@@ -275,49 +275,15 @@ bool TestAgentRoleAssignmentGo() {
 // Bad Input / Edge Case Tests
 // -------------------------------------------------------------------
 
-bool TestAgentRoleInvalid() {
+bool TestAgentRoleInvalidRejected() {
     loc::AgentRequest request;
     bool parsed = ParseFromVector({
         "loc", "--agent:query", "--term", "test", "--root", ".",
         "--role", "invalid"
     }, request);
-    if (!parsed) return false;
-    if (!request.query_options.has_value()) return false;
-    if (!request.query_options->role.has_value()) return false;
-    if (request.query_options->role.value() != "invalid") return false;
-    // Parser accepts any string — validation at use time
+    if (parsed) return false;
+    // Invalid role values are rejected at parse time.
     return true;
-}
-
-bool TestAgentRoleUnknownIsNoOp() {
-    // An unknown role value like "invalid" should behave like "all" (no filtering)
-    OutputCapture capture_all;
-    {
-        loc::AgentRequest request;
-        if (!ParseFromVector({
-            "loc", "--agent:query", "--term", "Add", "--root",
-            g_fixture.string(), "--kind", "text", "--json"
-        }, request)) return false;
-        loc::ExecuteAgentRequest(request);
-    }
-    std::string all_output = capture_all.str();
-
-    OutputCapture capture_invalid;
-    {
-        loc::AgentRequest request;
-        if (!ParseFromVector({
-            "loc", "--agent:query", "--term", "Add", "--root",
-            g_fixture.string(), "--kind", "text",
-            "--role", "invalid", "--json"
-        }, request)) return false;
-        loc::ExecuteAgentRequest(request);
-    }
-    std::string invalid_output = capture_invalid.str();
-
-    // With invalid role, no filtering should occur (output should be same)
-    size_t all_positions = CountOccurrences(all_output, "\"line\":");
-    size_t invalid_positions = CountOccurrences(invalid_output, "\"line\":");
-    return all_positions == invalid_positions;
 }
 
 // -------------------------------------------------------------------
@@ -434,8 +400,7 @@ int main() {
     RUN_TEST(TestHumanRoleFilterCounts);
 
     // Edge case tests
-    RUN_TEST(TestAgentRoleInvalid);
-    RUN_TEST(TestAgentRoleUnknownIsNoOp);
+    RUN_TEST(TestAgentRoleInvalidRejected);
 
     std::cout << "========================================" << std::endl;
     if (g_failed == 0) {

@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <regex>
 #include <sstream>
+#include <system_error>
 
 #include "src/loc_agent.h"
 
@@ -392,6 +393,31 @@ std::string toLower(std::string_view s) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return result;
+}
+
+bool isValidHumanKind(std::string_view value) {
+    std::string normalized = toLower(value);
+    return normalized == "auto" || normalized == "function" ||
+           normalized == "variable" || normalized == "class" ||
+           normalized == "text";
+}
+
+bool isValidRoleValue(std::string_view value) {
+    std::string normalized = toLower(value);
+    return normalized == "all" || normalized == "definition" ||
+           normalized == "assignment" || normalized == "read";
+}
+
+bool isIgnoredScanDirectory(std::string_view name) {
+    std::string normalized = toLower(name);
+    static const std::unordered_set<std::string> ignored = {
+        ".git", ".hg", ".svn", ".loc", ".vs", ".vscode", ".idea",
+        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+        "node_modules", "dist", "build", "out", "bin", "obj", "debug",
+        "release", "x64", "x86", "cmakefiles", ".gradle", "target",
+        "vendor", "third_party", "external"
+    };
+    return ignored.find(normalized) != ignored.end();
 }
 
 // Check if string starts with prefix (case-sensitive) - using string_view
@@ -1984,7 +2010,12 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: --kind requires auto|function|variable|class|text." << std::endl;
                 return 1;
             }
-            searchOpts.kind = argv[++i];
+            std::string kindVal = toLower(argv[++i]);
+            if (!isValidHumanKind(kindVal)) {
+                std::cerr << "Error: --kind requires auto|function|variable|class|text." << std::endl;
+                return 1;
+            }
+            searchOpts.kind = kindVal;
             continue;
         }
         
@@ -1994,7 +2025,12 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: --role requires all|definition|assignment|read." << std::endl;
                 return 1;
             }
-            searchOpts.role = argv[++i];
+            std::string roleVal = toLower(argv[++i]);
+            if (!isValidRoleValue(roleVal)) {
+                std::cerr << "Error: --role requires all|definition|assignment|read." << std::endl;
+                return 1;
+            }
+            searchOpts.role = roleVal;
             continue;
         }
         
@@ -2166,15 +2202,30 @@ int main(int argc, char* argv[]) {
             return depth - 1;
         };
         
-        for (const auto& entry : fs::recursive_directory_iterator(searchDir)) {
+        fs::recursive_directory_iterator it(
+            searchDir, fs::directory_options::skip_permission_denied);
+        const fs::recursive_directory_iterator end;
+        for (; it != end; ++it) {
+            const auto& entry = *it;
+            std::error_code ec;
+            bool isDirectory = entry.is_directory(ec);
+            if (!ec && isDirectory && isIgnoredScanDirectory(entry.path().filename().string())) {
+                it.disable_recursion_pending();
+                continue;
+            }
+
             if (maxDepth >= 0) {
                 int currentDepth = getDepth(entry.path());
                 if (currentDepth > maxDepth) {
+                    if (!ec && isDirectory) {
+                        it.disable_recursion_pending();
+                    }
                     continue;
                 }
             }
-            
-            if (entry.is_regular_file() && isCodeFile(entry.path())) {
+
+            ec.clear();
+            if (entry.is_regular_file(ec) && !ec && isCodeFile(entry.path())) {
                 WorkItem item{entry.path()};
                 
                 {

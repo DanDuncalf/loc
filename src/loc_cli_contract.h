@@ -50,7 +50,7 @@ enum class OutputSink {
 };
 
 struct AgentQueryOptions {
-    std::optional<std::string> kind;               // auto | function | variable | class | text
+    std::optional<std::string> kind;               // auto | symbol | text | file | function | variable | class
     std::optional<std::string> role;               // all | definition | assignment | read
     bool case_sensitive = false;
     std::optional<uint32_t> context_before;

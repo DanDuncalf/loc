@@ -210,6 +210,56 @@ bool TestParseLsWithPath() {
     return true;
 }
 
+bool TestParseRejectsInvalidKind() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".",
+        "--kind", "nonsense"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsInvalidRole() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".",
+        "--role", "nonsense"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsInvalidScopeMode() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".",
+        "--scope", "nonsense"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsInvalidReadinessPolicy() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".",
+        "--readiness", "nonsense"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
+bool TestParseRejectsInvalidVerificationPolicy() {
+    loc::AgentRequest request;
+    bool parsed = ParseFromVector({
+        "loc", "--agent:query", "--term", "Add", "--root", ".",
+        "--verify-live", "nonsense"
+    }, request);
+    if (parsed) return false;
+    return true;
+}
+
 // -------------------------------------------------------------------
 // Command Execution Tests
 // -------------------------------------------------------------------
@@ -229,8 +279,15 @@ bool TestQuerySymbolJson() {
 
     if (code != 0) return false;
     if (output.find("\"type\":\"begin\"") == std::string::npos) return false;
+    if (output.find("\"request_id\"") == std::string::npos) return false;
+    if (output.find("\"readiness_policy\"") == std::string::npos) return false;
+    if (output.find("\"verification_policy\"") == std::string::npos) return false;
+    if (output.find("\"service_mode\":\"direct\"") == std::string::npos) return false;
+    if (output.find("\"content_source\":\"indexed\"") == std::string::npos) return false;
     if (output.find("\"type\":\"result\"") == std::string::npos) return false;
     if (output.find("\"symbol\":\"Add\"") == std::string::npos) return false;
+    if (output.find("\"extraction_mode\":\"indexed\"") == std::string::npos) return false;
+    if (output.find("\"file_status\"") == std::string::npos) return false;
     if (output.find("\"type\":\"end\"") == std::string::npos) return false;
     return true;
 }
@@ -387,7 +444,7 @@ bool TestIndexThenQuery() {
 bool TestQueryTextKind() {
     loc::AgentRequest request;
     request.command = loc::AgentCommand::query;
-    request.terms = {"TODO"};
+    request.terms = {"Add"};
     request.json = true;
     request.query_options = loc::AgentQueryOptions{};
     request.query_options->kind = "text";
@@ -399,7 +456,10 @@ bool TestQueryTextKind() {
 
     if (code != 0) return false;
     if (output.find("\"type\":\"begin\"") == std::string::npos) return false;
+    if (output.find("\"content_source\":\"live_scan\"") == std::string::npos) return false;
     if (output.find("\"type\":\"result\"") == std::string::npos) return false;
+    if (output.find("\"extraction_mode\":\"live_scan\"") == std::string::npos) return false;
+    if (output.find("\"file_status\":\"live\"") == std::string::npos) return false;
     return true;
 }
 
@@ -619,6 +679,11 @@ int main() {
     RUN_TEST(TestParseMultipleTerms);
     RUN_TEST(TestParsePathContainment);
     RUN_TEST(TestParseLsWithPath);
+    RUN_TEST(TestParseRejectsInvalidKind);
+    RUN_TEST(TestParseRejectsInvalidRole);
+    RUN_TEST(TestParseRejectsInvalidScopeMode);
+    RUN_TEST(TestParseRejectsInvalidReadinessPolicy);
+    RUN_TEST(TestParseRejectsInvalidVerificationPolicy);
     RUN_TEST(TestParseQueryFilesOnly);
     RUN_TEST(TestParseQueryContext);
     RUN_TEST(TestParseQueryContextDefault);

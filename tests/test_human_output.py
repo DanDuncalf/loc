@@ -146,7 +146,7 @@ def test_human_kind_function():
             print("FAIL: TestHumanKindFunction - expected foo function")
             print(combined)
             return False
-        if "bar" in combined:
+        if "int bar = 42" in combined:
             print("FAIL: TestHumanKindFunction - bar should be filtered out")
             print(combined)
             return False
@@ -185,11 +185,156 @@ def test_human_kind_class():
         return True
 
 
+def test_human_bare_directory_name_is_search_term():
+    with tempfile.TemporaryDirectory(prefix="loc_human_test_") as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "src").mkdir()
+        (tmp / "src" / "main.cpp").write_text("int src_value = 1;\n")
+
+        code, out, err = run_loc(["src", "--files"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code != 0:
+            print(f"FAIL: TestHumanBareDirectoryNameIsSearchTerm (exit code {code})")
+            print(combined)
+            return False
+
+        if "Searching for pattern: src" not in combined:
+            print("FAIL: TestHumanBareDirectoryNameIsSearchTerm - expected locate mode")
+            print(combined)
+            return False
+        if "Counting lines of code" in combined:
+            print("FAIL: TestHumanBareDirectoryNameIsSearchTerm - should not enter count mode")
+            print(combined)
+            return False
+        if "main.cpp" not in combined:
+            print("FAIL: TestHumanBareDirectoryNameIsSearchTerm - expected src match")
+            print(combined)
+            return False
+
+        print("PASS: TestHumanBareDirectoryNameIsSearchTerm")
+        return True
+
+
+def test_human_count_summary_tree_modes():
+    with tempfile.TemporaryDirectory(prefix="loc_human_test_") as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "src").mkdir()
+        (tmp / "src" / "main.cpp").write_text("int main() { return 0; }\n")
+        (tmp / "src" / "util.py").write_text("def helper():\n    return 1\n")
+
+        code, out, err = run_loc(["--count", "src"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code != 0 or "Lines of Code (LOC) Report" not in combined:
+            print("FAIL: TestHumanCountSummaryTreeModes - --count did not report LOC")
+            print(combined)
+            return False
+
+        code, out, err = run_loc(["--summary", "src"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code != 0 or "Summary by File Type" not in combined:
+            print("FAIL: TestHumanCountSummaryTreeModes - --summary did not report summary")
+            print(combined)
+            return False
+
+        code, out, err = run_loc(["--tree", "src"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code != 0 or "Directory Tree" not in combined:
+            print("FAIL: TestHumanCountSummaryTreeModes - --tree did not report tree")
+            print(combined)
+            return False
+
+        print("PASS: TestHumanCountSummaryTreeModes")
+        return True
+
+
+def test_human_conflicting_positional_path_and_path_flag():
+    with tempfile.TemporaryDirectory(prefix="loc_human_test_") as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "src").mkdir()
+        (tmp / "src" / "main.cpp").write_text("void foo() {}\n")
+
+        code, out, err = run_loc(["foo", "src", "--path", "src"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code == 0:
+            print("FAIL: TestHumanConflictingPositionalPathAndPathFlag - expected failure")
+            print(combined)
+            return False
+        if "Cannot specify both a positional path and --path" not in combined:
+            print("FAIL: TestHumanConflictingPositionalPathAndPathFlag - missing conflict error")
+            print(combined)
+            return False
+
+        print("PASS: TestHumanConflictingPositionalPathAndPathFlag")
+        return True
+
+
+def test_human_invalid_kind_role_rejected():
+    with tempfile.TemporaryDirectory(prefix="loc_human_test_") as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "src").mkdir()
+        (tmp / "src" / "main.cpp").write_text("void foo() {}\n")
+
+        code, out, err = run_loc(["foo", "--kind", "unknown"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code == 0 or "--kind requires" not in combined:
+            print("FAIL: TestHumanInvalidKindRoleRejected - invalid kind was accepted")
+            print(combined)
+            return False
+
+        code, out, err = run_loc(["foo", "--role", "unknown"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code == 0 or "--role requires" not in combined:
+            print("FAIL: TestHumanInvalidKindRoleRejected - invalid role was accepted")
+            print(combined)
+            return False
+
+        print("PASS: TestHumanInvalidKindRoleRejected")
+        return True
+
+
+def test_human_ignores_generated_and_dependency_dirs():
+    with tempfile.TemporaryDirectory(prefix="loc_human_test_") as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "src").mkdir()
+        (tmp / "node_modules" / "pkg").mkdir(parents=True)
+        (tmp / "dist").mkdir()
+        (tmp / "src" / "main.cpp").write_text("void needle() {}\n")
+        (tmp / "node_modules" / "pkg" / "noisy.js").write_text("function needle() {}\n")
+        (tmp / "dist" / "noisy.js").write_text("function needle() {}\n")
+
+        code, out, err = run_loc(["needle", "--files"], cwd=str(tmp))
+        combined = out + "\n" + err
+        if code != 0:
+            print(f"FAIL: TestHumanIgnoresGeneratedAndDependencyDirs (exit code {code})")
+            print(combined)
+            return False
+        if "main.cpp" not in combined:
+            print("FAIL: TestHumanIgnoresGeneratedAndDependencyDirs - expected source match")
+            print(combined)
+            return False
+        if "node_modules" in combined or "dist" in combined:
+            print("FAIL: TestHumanIgnoresGeneratedAndDependencyDirs - ignored dirs were scanned")
+            print(combined)
+            return False
+        if "Files with matches: 1" not in combined:
+            print("FAIL: TestHumanIgnoresGeneratedAndDependencyDirs - expected exactly one matching file")
+            print(combined)
+            return False
+
+        print("PASS: TestHumanIgnoresGeneratedAndDependencyDirs")
+        return True
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
     for test_fn in [test_human_files_only, test_human_context, test_human_context_default,
-                    test_human_kind_function, test_human_kind_class]:
+                    test_human_kind_function, test_human_kind_class,
+                    test_human_bare_directory_name_is_search_term,
+                    test_human_count_summary_tree_modes,
+                    test_human_conflicting_positional_path_and_path_flag,
+                    test_human_invalid_kind_role_rejected,
+                    test_human_ignores_generated_and_dependency_dirs]:
         if test_fn():
             passed += 1
         else:

@@ -172,6 +172,7 @@ def main():
             ("phase3", TEST_DIR / "test_phase3.exe"),
             ("phase4", TEST_DIR / "test_phase4.exe"),
             ("phase5", TEST_DIR / "test_phase5.exe"),
+            ("phase6", TEST_DIR / "test_phase6.exe"),
             ("human_output", TEST_DIR / "test_human_output.py"),
         ]
 

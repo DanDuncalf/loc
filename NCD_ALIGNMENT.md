@@ -40,10 +40,10 @@ LOC answers "where is the code, what scope contains it, and what live content sh
 
 | Command | Purpose |
 |---------|---------|
-| `--agent:outline <file>` | Return symbols/signatures/ranges without full bodies |
-| `--agent:read <file>` | Return live file content, optionally bounded by line/byte/token limits |
-| `--agent:scope <scope-id>` | Return live content for an indexed function/class/module scope |
-| `--agent:index <root>` | Build, repair, or wait for the project-local `.LOC` index |
+| `--agent:outline --root <path> --file <file>` | Return symbols/signatures/ranges without full bodies |
+| `--agent:read --root <path> --file <file>` | Return live file content, optionally bounded by line/byte/token limits |
+| `--agent:scope --root <path> --scope-id <scope-id>` | Return live content for an indexed function/class/module scope |
+| `--agent:index --root <path>` | Build, repair, or wait for the project-local `.LOC` index |
 
 ## Shared Flags
 
@@ -119,4 +119,3 @@ LOC should not copy NCD behavior blindly.
 - NCD service is a speed optimization; LOC service is part of the live-index contract.
 - NCD agent mode includes directory mutations; LOC v1 should remain read/index oriented unless edit operations are explicitly added later.
 - LOC needs token and byte limits because it returns code content.
-

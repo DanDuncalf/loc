@@ -121,7 +121,7 @@ Never make an incompatible on-disk change without updating `LOC_SPEC.md` and tes
 Canonical agent mode uses NCD style with strict flag-based grammar:
 
 ```text
-loc --agent:query --term <term> --root <path> [--kind symbol|text|file|auto] [--json]
+loc --agent:query --term <term> --root <path> [--kind auto|symbol|text|file|function|variable|class] [--json]
 loc --agent:ls --root <path> [--path <path>] [--depth N] [--pattern <glob>] [--json]
 loc --agent:tree --root <path> [--path <path>] [--depth N] [--json]
 loc --agent:outline --root <path> --file <file> [--json]

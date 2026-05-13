@@ -41,6 +41,38 @@ bool StartsWith(const std::string& s, const std::string& prefix) {
          std::equal(prefix.begin(), prefix.end(), s.begin());
 }
 
+std::string ToLowerAscii(const std::string& s) {
+  std::string out = s;
+  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return out;
+}
+
+bool IsValidAgentQueryKind(const std::string& s) {
+  return s == "auto" || s == "symbol" || s == "text" || s == "file" ||
+         s == "function" || s == "variable" || s == "class";
+}
+
+bool IsValidAgentRole(const std::string& s) {
+  return s == "all" || s == "definition" || s == "assignment" ||
+         s == "read";
+}
+
+bool IsValidSurroundingCodeMode(const std::string& s) {
+  return s == "none" || s == "function" || s == "class" ||
+         s == "block" || s == "auto";
+}
+
+bool IsValidReadinessPolicy(const std::string& s) {
+  return s == "build_if_missing" || s == "wait_for_ready" ||
+         s == "repair_if_needed" || s == "require_ready";
+}
+
+bool IsValidVerificationPolicy(const std::string& s) {
+  return s == "none" || s == "stat" || s == "file";
+}
+
 bool TryParseUint32(const char* str, uint32_t& out) {
   char* end = nullptr;
   unsigned long val = std::strtoul(str, &end, 10);
@@ -72,13 +104,42 @@ VerificationPolicy ParseVerificationPolicy(const std::string& s) {
   return VerificationPolicy::none;
 }
 
+const char* ReadinessPolicyName(ReadinessPolicy policy) {
+  switch (policy) {
+    case ReadinessPolicy::build_if_missing:
+      return "build_if_missing";
+    case ReadinessPolicy::wait_for_ready:
+      return "wait_for_ready";
+    case ReadinessPolicy::repair_if_needed:
+      return "repair_if_needed";
+    case ReadinessPolicy::require_ready:
+      return "require_ready";
+  }
+  return "wait_for_ready";
+}
+
+const char* VerificationPolicyName(VerificationPolicy policy) {
+  switch (policy) {
+    case VerificationPolicy::none:
+      return "none";
+    case VerificationPolicy::stat:
+      return "stat";
+    case VerificationPolicy::file:
+      return "file";
+  }
+  return "none";
+}
+
 bool SymbolKindMatches(uint32_t kind_mask, const std::string& kind) {
-  if (kind == "auto" || kind.empty()) return true;
+  if (kind == "auto" || kind == "symbol" || kind == "file" ||
+      kind.empty()) {
+    return true;
+  }
   if (kind == "function") return (kind_mask & kKindFunction) != 0;
   if (kind == "variable") return (kind_mask & kKindVariable) != 0;
   if (kind == "class")    return (kind_mask & kKindClass) != 0;
   if (kind == "text")     return true; // text is handled separately
-  return true; // unknown kind -> no filter
+  return false;
 }
 
 std::string SymbolKindMaskToJsonArray(uint32_t kind_mask) {
@@ -249,10 +310,13 @@ void WriteBeginJson(std::ostream& os, const char* index_state,
 }
 
 void WriteEndJson(std::ostream& os, uint32_t symbol_count, uint32_t file_count,
-                  uint32_t position_count) {
+                  uint32_t position_count, const char* request_id = nullptr) {
   JsonWriter w;
   w.BeginObject();
   w.WriteKeyValue("type", "end");
+  if (request_id != nullptr && request_id[0] != '\0') {
+    w.WriteKeyValue("request_id", request_id);
+  }
   w.WriteKeyValue("symbol_count", symbol_count);
   w.WriteKeyValue("file_count", file_count);
   w.WriteKeyValue("position_count", position_count);
@@ -814,6 +878,12 @@ int RunQuery(const AgentRequest& request) {
     w.WriteKeyValue("type", "begin");
     w.WriteKeyValue("request_id", request_id.c_str());
     w.WriteKeyValue("index_state", effective_index_state.c_str());
+    w.WriteKeyValue("readiness_policy",
+                    ReadinessPolicyName(request.readiness_policy));
+    w.WriteKeyValue("verification_policy",
+                    VerificationPolicyName(request.verification_policy));
+    w.WriteKeyValue("service_mode", "direct");
+    w.WriteKeyValue("kind", kind.c_str());
     w.WriteKeyValue("content_source", content_source.c_str());
     w.WriteKeyValue("root", root.c_str());
     w.EndObject();
@@ -950,7 +1020,10 @@ int RunQuery(const AgentRequest& request) {
       JsonWriter w;
       w.BeginObject();
       w.WriteKeyValue("type", "result");
+      w.WriteKeyValue("request_id", request_id.c_str());
       w.WriteKeyValue("symbol", term.c_str());
+      w.WriteKeyValue("kind", kind.c_str());
+      w.WriteKeyValue("content_source", content_source.c_str());
       w.WriteKeyValue("symbol_found", !matches.empty());
       w.WriteKeyValue("truncated", false);
       w.BeginArray("files");
@@ -961,6 +1034,9 @@ int RunQuery(const AgentRequest& request) {
         }
         w.BeginObject();
         w.WriteKeyValue("uri", tm.uri.c_str());
+        w.WriteKeyValue("extraction_mode", "live_scan");
+        w.WriteKeyValue("file_status", "live");
+        w.WriteKeyValue("content_source", "live_scan");
         uint32_t occ = static_cast<uint32_t>(tm.positions.size());
         if (occ > cap_max_positions) {
           occ = cap_max_positions;
@@ -1061,7 +1137,10 @@ int RunQuery(const AgentRequest& request) {
         JsonWriter w;
         w.BeginObject();
         w.WriteKeyValue("type", "result");
+        w.WriteKeyValue("request_id", request_id.c_str());
         w.WriteKeyValue("symbol", term.c_str());
+        w.WriteKeyValue("kind", kind.c_str());
+        w.WriteKeyValue("content_source", content_source.c_str());
         w.WriteKeyValue("symbol_found", true);
         w.WriteRaw(("\"symbol_kind_mask\":" + SymbolKindMaskToJsonArray(sym_kind_mask)).c_str());
         w.WriteKeyValue("truncated", false);
@@ -1088,6 +1167,10 @@ int RunQuery(const AgentRequest& request) {
           }
           w.BeginObject();
           w.WriteKeyValue("uri", uri.c_str());
+          w.WriteKeyValue("extraction_mode", "indexed");
+          w.WriteKeyValue("file_status",
+                          index_ready ? "indexed_ready" : "indexed_partial");
+          w.WriteKeyValue("content_source", "indexed");
           w.WriteKeyValue("occurrence_count", occ);
           if (!files_only) {
             w.BeginArray("positions");
@@ -1153,7 +1236,10 @@ int RunQuery(const AgentRequest& request) {
         JsonWriter w;
         w.BeginObject();
         w.WriteKeyValue("type", "result");
+        w.WriteKeyValue("request_id", request_id.c_str());
         w.WriteKeyValue("symbol", term.c_str());
+        w.WriteKeyValue("kind", kind.c_str());
+        w.WriteKeyValue("content_source", content_source.c_str());
         w.WriteKeyValue("symbol_found", false);
         w.BeginArray("files");
         w.EndArray();
@@ -1166,7 +1252,8 @@ int RunQuery(const AgentRequest& request) {
   }
 
   if (request.json) {
-    WriteEndJson(std::cout, total_symbols, total_files, total_positions);
+    WriteEndJson(std::cout, total_symbols, total_files, total_positions,
+                 request_id.c_str());
   }
   return 0;
 }
@@ -1816,10 +1903,10 @@ int RunHelp(const AgentRequest& /*request*/) {
       "Query options:\n"
       "  --term <term>       Query term (repeatable)\n"
       "  --terms-file <file> File with query terms\n"
-      "  --kind auto|function|variable|class|text\n"
+      "  --kind auto|symbol|text|file|function|variable|class\n"
       "  --role all|definition|assignment|read\n"
       "  --context [N]       Context lines (default 2)\n"
-      "  --scope function|class|block\n"
+      "  --scope none|function|class|block|auto\n"
       "  --block-levels N\n"
       "  --case-sensitive\n"
       "  --files             File-only output\n"
@@ -2120,10 +2207,14 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
       out.signatures = true;
     } else if (arg == "--kind" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
-      out.query_options->kind = argv[++i];
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidAgentQueryKind(value)) return false;
+      out.query_options->kind = value;
     } else if (arg == "--role" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
-      out.query_options->role = argv[++i];
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidAgentRole(value)) return false;
+      out.query_options->role = value;
     } else if (arg == "--context") {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
       if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -2137,7 +2228,9 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
       }
     } else if (arg == "--scope" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
-      out.query_options->surrounding_code = argv[++i];
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidSurroundingCodeMode(value)) return false;
+      out.query_options->surrounding_code = value;
     } else if (arg == "--block-levels" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
       uint32_t v = 0;
@@ -2219,11 +2312,17 @@ bool ParseAgentRequest(int argc, char* argv[], AgentRequest& out) {
       out.query_options->context_after = v;
     } else if (arg == "--surrounding-code" && i + 1 < argc) {
       if (!out.query_options.has_value()) out.query_options = AgentQueryOptions();
-      out.query_options->surrounding_code = argv[++i];
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidSurroundingCodeMode(value)) return false;
+      out.query_options->surrounding_code = value;
     } else if (arg == "--readiness" && i + 1 < argc) {
-      out.readiness_policy = ParseReadinessPolicy(argv[++i]);
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidReadinessPolicy(value)) return false;
+      out.readiness_policy = ParseReadinessPolicy(value);
     } else if (arg == "--verify-live" && i + 1 < argc) {
-      out.verification_policy = ParseVerificationPolicy(argv[++i]);
+      std::string value = ToLowerAscii(argv[++i]);
+      if (!IsValidVerificationPolicy(value)) return false;
+      out.verification_policy = ParseVerificationPolicy(value);
     } else {
       // Unknown flag
       return false;

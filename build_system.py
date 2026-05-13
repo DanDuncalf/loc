@@ -74,6 +74,15 @@ LINUX_DEFAULT_PREFIX = pathlib.Path("/usr/local/bin")
 
 BUILD_DIR = PROJECT_ROOT / "build"
 PACKAGE_DIR = PROJECT_ROOT / "dist"
+MCP_COPY_IGNORE = shutil.ignore_patterns(
+    "__pycache__",
+    "*.pyc",
+    "*.pyo",
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +93,8 @@ def is_wsl() -> bool:
     """Detect if running inside WSL."""
     try:
         with open("/proc/version", "r") as f:
-            return "microsoft" in f.read().lower() or "wsl" in f.read().lower()
+            version_text = f.read().lower()
+            return "microsoft" in version_text or "wsl" in version_text
     except (FileNotFoundError, OSError):
         return False
 
@@ -168,6 +178,32 @@ def confirm(prompt: str) -> bool:
     """Ask for user confirmation."""
     response = input(f"{prompt} [y/N] ").strip().lower()
     return response in ("y", "yes")
+
+
+def apply_destdir(prefix: pathlib.Path, destdir: pathlib.Path) -> pathlib.Path:
+    """Stage an install prefix under DESTDIR without leaking drive/root syntax."""
+    if not prefix.is_absolute():
+        return destdir / prefix
+
+    anchor = pathlib.Path(prefix.anchor)
+    try:
+        relative_prefix = prefix.relative_to(anchor)
+    except ValueError:
+        relative_prefix = pathlib.Path(*prefix.parts[1:])
+
+    return destdir / relative_prefix
+
+
+def copytree_filtered(src: pathlib.Path, dest: pathlib.Path, verbose=False) -> None:
+    """Copy a tree while excluding generated dependency/cache directories."""
+    shutil.copytree(
+        str(src),
+        str(dest),
+        ignore=MCP_COPY_IGNORE,
+        dirs_exist_ok=True,
+    )
+    if verbose:
+        print(f"  Copied {src} -> {dest}")
 
 
 # ---------------------------------------------------------------------------
@@ -481,11 +517,7 @@ def create_package(platform_name: str, builder, include_mcp: bool,
         for src_dir, label in [(MCP_PYTHON_DIR, "python"), (MCP_NODE_DIR, "node")]:
             if src_dir.exists():
                 dest = mcp_dist / label
-                shutil.copytree(str(src_dir), str(dest),
-                                ignore=shutil.ignoredirs("__pycache__", "node_modules", ".git"),
-                                dirs_exist_ok=True)
-                if verbose:
-                    print(f"  Copied MCP {label} server -> {dest}")
+                copytree_filtered(src_dir, dest, verbose=verbose)
 
         # Copy generated wheels/packs
         for pkg_src in [PACKAGE_DIR / "python", PACKAGE_DIR / "node"]:
@@ -506,15 +538,17 @@ def create_package(platform_name: str, builder, include_mcp: bool,
     if platform_name == "windows":
         # ZIP
         shutil.make_archive(str(archive_path), "zip", str(PACKAGE_DIR), base_name)
+        archive_file = pathlib.Path(f"{archive_path}.zip")
         if verbose:
-            print(f"  Created {archive_path}.zip")
+            print(f"  Created {archive_file}")
     else:
         # tar.gz
         shutil.make_archive(str(archive_path), "gztar", str(PACKAGE_DIR), base_name)
+        archive_file = pathlib.Path(f"{archive_path}.tar.gz")
         if verbose:
-            print(f"  Created {archive_path}.tar.gz")
+            print(f"  Created {archive_file}")
 
-    print(f"\nPackage created: {PACKAGE_DIR / base_name}.{{zip,tar.gz}}\n")
+    print(f"\nPackage created: {archive_file}\n")
     return True
 
 
@@ -543,9 +577,7 @@ def install_windows(prefix: pathlib.Path, verbose: bool) -> bool:
     # Copy MCP servers
     if MCP_PYTHON_DIR.exists():
         dest = mcp_dir / "python"
-        shutil.copytree(str(MCP_PYTHON_DIR), str(dest),
-                        ignore=shutil.ignoredirs("__pycache__", ".git"),
-                        dirs_exist_ok=True)
+        copytree_filtered(MCP_PYTHON_DIR, dest, verbose=verbose)
         print(f"  Python MCP server -> {dest}")
         # Also pip-install it
         if check_tool("pip"):
@@ -557,9 +589,7 @@ def install_windows(prefix: pathlib.Path, verbose: bool) -> bool:
 
     if MCP_NODE_DIR.exists():
         dest = mcp_dir / "node"
-        shutil.copytree(str(MCP_NODE_DIR), str(dest),
-                        ignore=shutil.ignoredirs("node_modules", ".git"),
-                        dirs_exist_ok=True)
+        copytree_filtered(MCP_NODE_DIR, dest, verbose=verbose)
         print(f"  Node.js MCP server -> {dest}")
         # npm link
         if check_tool("npm"):
@@ -595,16 +625,12 @@ def install_linux(prefix: pathlib.Path, verbose: bool) -> bool:
 
     if MCP_PYTHON_DIR.exists():
         dest = mcp_dir / "python"
-        shutil.copytree(str(MCP_PYTHON_DIR), str(dest),
-                        ignore=shutil.ignoredirs("__pycache__", ".git"),
-                        dirs_exist_ok=True)
+        copytree_filtered(MCP_PYTHON_DIR, dest, verbose=verbose)
         print(f"  Python MCP server -> {dest}")
 
     if MCP_NODE_DIR.exists():
         dest = mcp_dir / "node"
-        shutil.copytree(str(MCP_NODE_DIR), str(dest),
-                        ignore=shutil.ignoredirs("node_modules", ".git"),
-                        dirs_exist_ok=True)
+        copytree_filtered(MCP_NODE_DIR, dest, verbose=verbose)
         print(f"  Node.js MCP server -> {dest}")
 
     print(f"\nInstallation complete.\n")
@@ -655,13 +681,13 @@ def main():
     parser = argparse.ArgumentParser(
         description="LOC Build & Installation System",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
+        epilog=r"""
 Examples:
   python build_system.py build
   python build_system.py build --wsl
   python build_system.py test --skip-mcp
   python build_system.py package --prefix ~/.local
-  python build_system.py install --prefix "%%USERPROFILE%%\\\Tools\\\bin"
+  python build_system.py install --prefix "%USERPROFILE%\Tools\loc"
   python build_system.py all --verbose
         """,
     )
@@ -741,7 +767,7 @@ Examples:
         install_prefix = WINDOWS_DEFAULT_PREFIX
 
     if args.destdir:
-        install_prefix = pathlib.Path(args.destdir) / install_prefix.relative_to("/") if install_prefix.is_absolute() else install_prefix
+        install_prefix = apply_destdir(install_prefix, pathlib.Path(args.destdir))
 
     # Select builder
     if is_nix:
@@ -755,18 +781,14 @@ Examples:
     # MCP-only mode
     if args.mcp_only:
         print("MCP-only mode: building MCP server components only.")
-        mcp_ok = True
-        if not builder.check_prerequisites() or platform_name == "windows":
-            mcp_ok &= build_python_mcp(verbose=args.verbose)
-            mcp_ok &= build_node_mcp(verbose=args.verbose)
-        else:
-            mcp_ok &= build_python_mcp(verbose=args.verbose)
-            mcp_ok &= build_node_mcp(verbose=args.verbose)
+        python_ok = build_python_mcp(verbose=args.verbose)
+        node_ok = build_node_mcp(verbose=args.verbose)
+        mcp_ok = python_ok and node_ok
 
-        result["steps"]["mcp_python"] = "ok"
-        result["steps"]["mcp_node"] = "ok"
+        result["steps"]["mcp_python"] = "ok" if python_ok else "failed"
+        result["steps"]["mcp_node"] = "ok" if node_ok else "failed"
         if not mcp_ok:
-            result["status"] = "partial"
+            result["status"] = "failed"
 
         if args.json:
             print(json.dumps(result, indent=2))
@@ -810,6 +832,19 @@ Examples:
         return 0
 
     if command in ("package", "all"):
+        mcp_ok = True
+        if not args.skip_mcp:
+            python_ok = build_python_mcp(verbose=args.verbose)
+            node_ok = build_node_mcp(verbose=args.verbose)
+            mcp_ok = python_ok and node_ok
+            result["steps"]["mcp_python"] = "ok" if python_ok else "failed"
+            result["steps"]["mcp_node"] = "ok" if node_ok else "failed"
+            if not mcp_ok:
+                result["status"] = "failed"
+                if args.json:
+                    print(json.dumps(result, indent=2))
+                return 1
+
         ok = create_package(
             platform_name, builder,
             include_mcp=not args.skip_mcp,
@@ -822,12 +857,6 @@ Examples:
             if args.json:
                 print(json.dumps(result, indent=2))
             return 1
-
-        if not args.skip_mcp:
-            build_python_mcp(verbose=args.verbose)
-            build_node_mcp(verbose=args.verbose)
-            result["steps"]["mcp_python"] = "ok"
-            result["steps"]["mcp_node"] = "ok"
 
     if command in ("install",):
         if is_nix:

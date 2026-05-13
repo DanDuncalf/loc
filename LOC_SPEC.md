@@ -759,7 +759,7 @@ Human locate options:
 --after N, -aN
 --scope function|class|block
 --block-levels N
---kind auto|function|variable|class|text
+--kind auto|symbol|text|file|function|variable|class
 --role all|definition|assignment|read
 --glob
 --case-sensitive
