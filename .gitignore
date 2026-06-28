@@ -15,8 +15,8 @@
 build/
 dist/
 
-# LOC index directories
-.LOC/
+# Build and runtime logs (root-level MSVC / Make output)
+*.log
 
 # Debug/temp files
 debug_*
@@ -25,6 +25,10 @@ test.results
 
 # Test object files
 tests/obj/
+
+# Race tester and service smoke-test outputs
+tests/race_*.txt
+tests/svc_*.txt
 
 # Python
 __pycache__/
@@ -37,13 +41,10 @@ node_modules/
 *.tgz
 
 # IDE
-.vs/
 *.vcxproj*
-.idea/
 *.swp
 *.swo
 
 # Environment files
 .env
-.venv/
 venv/
